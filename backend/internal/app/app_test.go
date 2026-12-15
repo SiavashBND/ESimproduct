@@ -1,0 +1,405 @@
+package app_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/siavashbnd/esimproduct/backend/internal/app"
+	"github.com/siavashbnd/esimproduct/backend/internal/audit"
+	"github.com/siavashbnd/esimproduct/backend/internal/auth"
+	"github.com/siavashbnd/esimproduct/backend/internal/platform/config"
+	"github.com/siavashbnd/esimproduct/backend/internal/platform/middleware"
+	"github.com/siavashbnd/esimproduct/backend/internal/platform/testutil"
+)
+
+const adminPass = "admin-pass-12345"
+
+type env struct {
+	t       *testing.T
+	h       http.Handler
+	reqLogs *audit.RequestLogWriter
+}
+
+func newEnv(t *testing.T, mutate ...func(*config.Config)) *env {
+	t.Helper()
+	pool := testutil.NewDB(t)
+	cfg := &config.Config{
+		Env: "test", JWTSecret: []byte(strings.Repeat("j", 32)), AccessTTL: 15 * 60e9, RefreshTTL: 3600e9,
+		RateLimitPerMin: 1000, LoginRateLimitPerMin: 5, CORSOrigins: []string{"http://panel.test"},
+	}
+	for _, m := range mutate {
+		m(cfg)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	rl := audit.NewRequestLogWriter(pool, log)
+	h, svcs, err := app.New(app.Deps{Cfg: cfg, Log: log, Pool: pool,
+		Hasher: auth.NewHasher(auth.HashParams{MemoryKiB: 8, Time: 1, Threads: 1}), Limiter: middleware.NewLimiter(ctx), ReqLog: rl})
+	require.NoError(t, err)
+	created, err := svcs.Users.EnsureAdmin(ctx, "admin@example.com", adminPass, "Admin")
+	require.NoError(t, err)
+	require.True(t, created)
+	return &env{t: t, h: h, reqLogs: rl}
+}
+
+type resp struct {
+	*httptest.ResponseRecorder
+	t *testing.T
+}
+
+func (r resp) json() map[string]any {
+	var m map[string]any
+	require.NoError(r.t, json.Unmarshal(r.Body.Bytes(), &m), r.Body.String())
+	return m
+}
+
+func (r resp) errCode() string {
+	e, ok := r.json()["error"].(map[string]any)
+	require.True(r.t, ok, "no error body: %s", r.Body.String())
+	c, _ := e["code"].(string)
+	return c
+}
+
+func (e *env) do(method, path string, body any, hdr map[string]string) resp {
+	e.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, path, rd)
+	req.RemoteAddr = "192.0.2.1:5555"
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	return resp{rec, e.t}
+}
+
+func bearer(tok string) map[string]string { return map[string]string{"Authorization": "Bearer " + tok} }
+
+func (e *env) login(email, pass string) (token string, cookie *http.Cookie) {
+	e.t.Helper()
+	r := e.do("POST", "/api/v1/auth/login", map[string]string{"email": email, "password": pass}, nil)
+	require.Equal(e.t, 200, r.Code, r.Body.String())
+	for _, c := range r.Result().Cookies() {
+		if c.Name == "refresh_token" {
+			cookie = c
+		}
+	}
+	return r.json()["access_token"].(string), cookie
+}
+
+func TestSystemEndpoints(t *testing.T) {
+	e := newEnv(t)
+	for _, p := range []string{"/health", "/ready", "/api/v1/health", "/api/v1/ready"} {
+		require.Equal(t, 200, e.do("GET", p, nil, nil).Code, p)
+	}
+	spec := e.do("GET", "/api/v1/openapi.yaml", nil, nil)
+	require.Equal(t, 200, spec.Code)
+	require.Contains(t, spec.Body.String(), "openapi: 3.1.0")
+	docs := e.do("GET", "/api/v1/docs", nil, nil)
+	require.Equal(t, 200, docs.Code)
+	require.Contains(t, docs.Body.String(), "swagger-ui-bundle.js")
+	for _, a := range []string{"swagger-ui.css", "swagger-ui-bundle.js", "init.js"} {
+		require.Equal(t, 200, e.do("GET", "/api/v1/docs/assets/"+a, nil, nil).Code, a)
+	}
+	require.Equal(t, 404, e.do("GET", "/api/v1/docs/assets/secret.txt", nil, nil).Code)
+}
+
+func TestUnifiedErrorFormat(t *testing.T) {
+	e := newEnv(t)
+	r := e.do("GET", "/api/v1/users", nil, map[string]string{"X-Request-ID": "req-abc"})
+	require.Equal(t, 401, r.Code)
+	require.Equal(t, "req-abc", r.Header().Get("X-Request-ID"))
+	body := r.json()["error"].(map[string]any)
+	require.Equal(t, "UNAUTHORIZED", body["code"])
+	require.Equal(t, "req-abc", body["request_id"])
+	require.NotEmpty(t, body["message"])
+
+	require.Equal(t, "NOT_FOUND", e.do("GET", "/api/v1/nope", nil, nil).errCode())
+	require.Equal(t, "METHOD_NOT_ALLOWED", e.do("PUT", "/api/v1/health", nil, nil).errCode())
+	require.Equal(t, "UNAUTHORIZED", e.do("GET", "/api/v1/users", nil, bearer("garbage")).errCode())
+	require.Equal(t, "UNAUTHORIZED", e.do("GET", "/api/v1/users", nil, map[string]string{"X-API-Key": "esk_bad"}).errCode())
+}
+
+func TestLoginRefreshLogoutFlow(t *testing.T) {
+	e := newEnv(t)
+
+	require.Equal(t, "INVALID_CREDENTIALS", e.do("POST", "/api/v1/auth/login", map[string]string{"email": "admin@example.com", "password": "wrong"}, nil).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("POST", "/api/v1/auth/login", map[string]string{"email": "x", "password": ""}, nil).errCode())
+	require.Equal(t, "BAD_REQUEST", e.do("POST", "/api/v1/auth/login", nil, nil).errCode())
+
+	tok, cookie := e.login("admin@example.com", adminPass)
+	require.NotNil(t, cookie)
+	require.True(t, cookie.HttpOnly)
+	require.Equal(t, http.SameSiteStrictMode, cookie.SameSite)
+	require.Equal(t, "/api/v1/auth", cookie.Path)
+
+	me := e.do("GET", "/api/v1/auth/me", nil, bearer(tok))
+	require.Equal(t, 200, me.Code)
+	require.Equal(t, "admin@example.com", me.json()["email"])
+	require.Contains(t, me.json()["roles"], "admin")
+
+	// refresh via cookie only
+	req := httptest.NewRequest("POST", "/api/v1/auth/refresh", nil)
+	req.RemoteAddr = "192.0.2.1:1"
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	var next *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "refresh_token" {
+			next = c
+		}
+	}
+	require.NotNil(t, next)
+	require.NotEqual(t, cookie.Value, next.Value)
+
+	// reusing the rotated cookie fails and clears the cookie
+	req = httptest.NewRequest("POST", "/api/v1/auth/refresh", nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	require.Equal(t, 401, rec.Code)
+	require.Equal(t, "INVALID_REFRESH_TOKEN", resp{rec, t}.errCode())
+	require.Equal(t, "INVALID_REFRESH_TOKEN", e.do("POST", "/api/v1/auth/refresh", nil, nil).errCode())
+
+	// logout revokes the session immediately
+	require.Equal(t, 204, e.do("POST", "/api/v1/auth/logout", nil, bearer(tok)).Code)
+	require.Equal(t, 401, e.do("GET", "/api/v1/auth/me", nil, bearer(tok)).Code)
+
+	tok2, _ := e.login("admin@example.com", adminPass)
+	tok3, _ := e.login("admin@example.com", adminPass)
+	require.Equal(t, 204, e.do("POST", "/api/v1/auth/logout-all", nil, bearer(tok2)).Code)
+	require.Equal(t, 401, e.do("GET", "/api/v1/auth/me", nil, bearer(tok3)).Code)
+}
+
+func TestLoginRateLimit(t *testing.T) {
+	e := newEnv(t) // 5 attempts per minute per email/IP
+	codes := []int{}
+	for i := 0; i < 7; i++ {
+		r := e.do("POST", "/api/v1/auth/login", map[string]string{"email": "admin@example.com", "password": "bad"}, nil)
+		codes = append(codes, r.Code)
+		if r.Code == 429 {
+			require.NotEmpty(t, r.Header().Get("Retry-After"))
+			require.Equal(t, "RATE_LIMITED", r.errCode())
+		}
+	}
+	require.Equal(t, []int{401, 401, 401, 401, 401, 429, 429}, codes)
+	// even the correct password is throttled
+	r := e.do("POST", "/api/v1/auth/login", map[string]string{"email": "admin@example.com", "password": adminPass}, nil)
+	require.Equal(t, 429, r.Code)
+}
+
+func TestGlobalAndPrincipalRateLimit(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) { c.RateLimitPerMin = 4 })
+	n429 := 0
+	for i := 0; i < 8; i++ {
+		if e.do("GET", "/api/v1/health", nil, nil).Code == 429 {
+			n429++
+		}
+	}
+	require.Equal(t, 4, n429, "anonymous traffic is limited per IP")
+}
+
+func TestUsersCRUDAndRBAC(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.login("admin@example.com", adminPass)
+	H := bearer(admin)
+
+	r := e.do("POST", "/api/v1/users", map[string]any{"full_name": "Vera Viewer", "email": "vera@example.com", "password": "viewer-pass-123", "roles": []string{"viewer"}}, H)
+	require.Equal(t, 201, r.Code, r.Body.String())
+	vid := r.json()["id"].(string)
+	require.NotContains(t, r.Body.String(), "password")
+
+	require.Equal(t, "EMAIL_TAKEN", e.do("POST", "/api/v1/users", map[string]any{"full_name": "X", "email": "VERA@example.com", "password": "viewer-pass-123"}, H).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("POST", "/api/v1/users", map[string]any{"full_name": "", "email": "bad", "password": "1"}, H).errCode())
+	require.Equal(t, "BAD_REQUEST", e.do("POST", "/api/v1/users", map[string]any{"unknown_field": 1}, H).errCode())
+
+	list := e.do("GET", "/api/v1/users?q=vera&limit=5", nil, H)
+	require.Equal(t, 200, list.Code)
+	require.EqualValues(t, 1, list.json()["total"])
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/users?limit=1000", nil, H).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/users?status=zzz", nil, H).errCode())
+
+	require.Equal(t, 200, e.do("GET", "/api/v1/users/"+vid, nil, H).Code)
+	require.Equal(t, "USER_NOT_FOUND", e.do("GET", "/api/v1/users/6f1b6f0e-0000-4000-8000-000000000001", nil, H).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/users/not-a-uuid", nil, H).errCode())
+	require.Equal(t, 200, e.do("GET", "/api/v1/users/"+vid+"/services", nil, H).Code)
+
+	// viewer can read but not write
+	viewer, _ := e.login("vera@example.com", "viewer-pass-123")
+	V := bearer(viewer)
+	require.Equal(t, 200, e.do("GET", "/api/v1/users", nil, V).Code)
+	require.Equal(t, "FORBIDDEN", e.do("POST", "/api/v1/users", map[string]any{"full_name": "X", "email": "x@example.com", "password": "viewer-pass-123"}, V).errCode())
+	require.Equal(t, "FORBIDDEN", e.do("PATCH", "/api/v1/users/"+vid, map[string]any{"full_name": "Hacked"}, V).errCode())
+	require.Equal(t, "FORBIDDEN", e.do("POST", "/api/v1/users/"+vid+"/roles", map[string]any{"roles": []string{"admin"}}, V).errCode())
+	require.Equal(t, "FORBIDDEN", e.do("GET", "/api/v1/api-clients", nil, V).errCode())
+	require.Equal(t, "FORBIDDEN", e.do("GET", "/api/v1/logs/audit", nil, V).errCode())
+
+	// promote: permissions take effect on the very next request, without re-login
+	r = e.do("POST", "/api/v1/users/"+vid+"/roles", map[string]any{"roles": []string{"operator"}}, H)
+	require.Equal(t, 200, r.Code, r.Body.String())
+	require.Equal(t, 200, e.do("GET", "/api/v1/logs/audit", nil, V).Code)
+	require.Equal(t, "FORBIDDEN", e.do("POST", "/api/v1/users", map[string]any{"full_name": "X", "email": "x@example.com", "password": "viewer-pass-123"}, V).errCode())
+
+	// disabling kills the session and blocks login
+	r = e.do("PATCH", "/api/v1/users/"+vid, map[string]any{"status": "disabled"}, H)
+	require.Equal(t, 200, r.Code, r.Body.String())
+	require.Equal(t, 401, e.do("GET", "/api/v1/users", nil, V).Code)
+	require.Equal(t, "ACCOUNT_DISABLED", e.do("POST", "/api/v1/auth/login", map[string]string{"email": "vera@example.com", "password": "viewer-pass-123"}, nil).errCode())
+
+	// the admin cannot lock themselves out
+	me := e.do("GET", "/api/v1/auth/me", nil, H).json()["id"].(string)
+	require.Equal(t, "SELF_DISABLE", e.do("PATCH", "/api/v1/users/"+me, map[string]any{"status": "disabled"}, H).errCode())
+	require.Equal(t, "LAST_ADMIN", e.do("POST", "/api/v1/users/"+me+"/roles", map[string]any{"roles": []string{"viewer"}}, H).errCode())
+}
+
+func TestRolesAndPermissions(t *testing.T) {
+	e := newEnv(t)
+	H := bearer(func() string { t, _ := e.login("admin@example.com", adminPass); return t }())
+	r := e.do("GET", "/api/v1/roles", nil, H)
+	require.Equal(t, 200, r.Code)
+	names := []string{}
+	for _, it := range r.json()["items"].([]any) {
+		names = append(names, it.(map[string]any)["name"].(string))
+	}
+	require.Equal(t, []string{"admin", "operator", "viewer"}, names)
+	p := e.do("GET", "/api/v1/permissions", nil, H)
+	require.Equal(t, 200, p.Code)
+	require.GreaterOrEqual(t, len(p.json()["items"].([]any)), 9)
+}
+
+func TestAPIClientsAndKeyAuth(t *testing.T) {
+	e := newEnv(t)
+	tok, _ := e.login("admin@example.com", adminPass)
+	H := bearer(tok)
+
+	require.Equal(t, "VALIDATION_ERROR", e.do("POST", "/api/v1/api-clients", map[string]any{"name": "", "scopes": []string{}}, H).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("POST", "/api/v1/api-clients", map[string]any{"name": "x", "scopes": []string{"nope:nope"}}, H).errCode())
+
+	r := e.do("POST", "/api/v1/api-clients", map[string]any{"name": "billing", "scopes": []string{"organizations:read"}, "rate_limit": 4}, H)
+	require.Equal(t, 201, r.Code, r.Body.String())
+	key := r.json()["api_key"].(string)
+	id := r.json()["id"].(string)
+	require.True(t, strings.HasPrefix(key, "esk_"))
+	require.Equal(t, "no-store", r.Header().Get("Cache-Control"))
+
+	// the key is never returned again
+	l := e.do("GET", "/api/v1/api-clients", nil, H)
+	require.Equal(t, 200, l.Code)
+	require.NotContains(t, l.Body.String(), key)
+	require.Contains(t, l.Body.String(), key[:8])
+
+	K := map[string]string{"X-API-Key": key}
+	require.Equal(t, 200, e.do("GET", "/api/v1/organizations", nil, K).Code)
+	require.Equal(t, "FORBIDDEN", e.do("GET", "/api/v1/users", nil, K).errCode(), "scopes are enforced")
+	require.Equal(t, "FORBIDDEN", e.do("POST", "/api/v1/organizations", map[string]any{"name": "X"}, K).errCode())
+	require.Equal(t, "FORBIDDEN", e.do("GET", "/api/v1/auth/me", nil, K).errCode(), "session endpoints are user-only")
+
+	// per-client rate limit (4/min): 4 requests used above → next is limited
+	require.Equal(t, 429, e.do("GET", "/api/v1/organizations", nil, K).Code)
+
+	require.Equal(t, 204, e.do("DELETE", "/api/v1/api-clients/"+id, nil, H).Code)
+	require.Equal(t, "API_CLIENT_NOT_FOUND", e.do("DELETE", "/api/v1/api-clients/"+id, nil, H).errCode())
+	require.Equal(t, 401, e.do("GET", "/api/v1/organizations", nil, K).Code, "revoked key stops working")
+}
+
+func TestOrganizations(t *testing.T) {
+	e := newEnv(t)
+	tok, _ := e.login("admin@example.com", adminPass)
+	H := bearer(tok)
+
+	r := e.do("POST", "/api/v1/organizations", map[string]any{"name": " Acme Co ", "domain": "ACME.com"}, H)
+	require.Equal(t, 201, r.Code, r.Body.String())
+	id := r.json()["id"].(string)
+	require.Equal(t, "Acme Co", r.json()["name"])
+	require.Equal(t, "acme.com", r.json()["domain"])
+
+	require.Equal(t, "ORGANIZATION_EXISTS", e.do("POST", "/api/v1/organizations", map[string]any{"name": "acme co"}, H).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("POST", "/api/v1/organizations", map[string]any{"name": "B", "domain": "not a domain"}, H).errCode())
+
+	require.Equal(t, 200, e.do("GET", "/api/v1/organizations/"+id, nil, H).Code)
+	require.Equal(t, "ORGANIZATION_NOT_FOUND", e.do("GET", "/api/v1/organizations/6f1b6f0e-0000-4000-8000-000000000001", nil, H).errCode())
+
+	u := e.do("PATCH", "/api/v1/organizations/"+id, map[string]any{"name": "Acme International", "domain": ""}, H)
+	require.Equal(t, 200, u.Code, u.Body.String())
+	require.Equal(t, "Acme International", u.json()["name"])
+	require.Equal(t, "", u.json()["domain"])
+	require.Equal(t, "ORGANIZATION_NOT_FOUND", e.do("PATCH", "/api/v1/organizations/6f1b6f0e-0000-4000-8000-000000000001", map[string]any{"name": "Z"}, H).errCode())
+
+	l := e.do("GET", "/api/v1/organizations?q=international", nil, H)
+	require.EqualValues(t, 1, l.json()["total"])
+}
+
+func TestAuditAndRequestLogs(t *testing.T) {
+	e := newEnv(t)
+	tok, _ := e.login("admin@example.com", adminPass)
+	H := bearer(tok)
+	e.do("POST", "/api/v1/users", map[string]any{"full_name": "L", "email": "l@example.com", "password": "log-pass-123456"}, H)
+	e.do("POST", "/api/v1/organizations", map[string]any{"name": "AuditOrg"}, H)
+	e.do("GET", "/api/v1/users/6f1b6f0e-0000-4000-8000-000000000001", nil, H) // a 404
+
+	a := e.do("GET", "/api/v1/logs/audit?entity=user&action=user.create", nil, H)
+	require.Equal(t, 200, a.Code, a.Body.String())
+	items := a.json()["items"].([]any)
+	require.Len(t, items, 2, "bootstrap admin (system) + the user created through the API")
+	entry := items[0].(map[string]any) // newest first
+	require.Equal(t, "user", entry["actor_type"])
+	require.Equal(t, "system", items[1].(map[string]any)["actor_type"])
+	require.NotEmpty(t, entry["actor_id"])
+	require.NotEmpty(t, entry["request_id"])
+	require.NotContains(t, a.Body.String(), "log-pass-123456")
+	require.NotContains(t, a.Body.String(), "argon2")
+
+	all := e.do("GET", "/api/v1/logs/audit?limit=100", nil, H).Body.String()
+	for _, act := range []string{"auth.login", "organization.create"} {
+		require.Contains(t, all, act)
+	}
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/logs/audit?actor_id=zzz", nil, H).errCode())
+
+	e.reqLogs.Close() // flush the async writer
+	rl := e.do("GET", "/api/v1/logs/requests?status_min=400&limit=100", nil, H)
+	require.Equal(t, 200, rl.Code, rl.Body.String())
+	require.Contains(t, rl.Body.String(), `"/api/v1/users/{id}"`, "route pattern is logged, not the raw path with ids")
+	require.NotContains(t, rl.Body.String(), "6f1b6f0e")
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/logs/requests?status_min=5", nil, H).errCode())
+}
+
+func TestOperationsEndpoints(t *testing.T) {
+	e := newEnv(t)
+	tok, _ := e.login("admin@example.com", adminPass)
+	H := bearer(tok)
+	l := e.do("GET", "/api/v1/operations", nil, H)
+	require.Equal(t, 200, l.Code)
+	require.EqualValues(t, 0, l.json()["total"])
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/operations?status=bogus", nil, H).errCode())
+	require.Equal(t, "OPERATION_NOT_FOUND", e.do("GET", "/api/v1/operations/6f1b6f0e-0000-4000-8000-000000000001", nil, H).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/operations/xyz", nil, H).errCode())
+}
+
+func TestCORSAndSecurityHeaders(t *testing.T) {
+	e := newEnv(t)
+	r := e.do("OPTIONS", "/api/v1/users", nil, map[string]string{"Origin": "http://panel.test", "Access-Control-Request-Method": "GET"})
+	require.Equal(t, 204, r.Code)
+	require.Equal(t, "http://panel.test", r.Header().Get("Access-Control-Allow-Origin"))
+	h := e.do("GET", "/api/v1/health", nil, nil)
+	require.Equal(t, "nosniff", h.Header().Get("X-Content-Type-Options"))
+	require.Equal(t, "DENY", h.Header().Get("X-Frame-Options"))
+}

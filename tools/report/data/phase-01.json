@@ -1,0 +1,111 @@
+{
+  "date": "2026-12-15",
+  "title": "هسته اصلی",
+  "summary": "اسکلت قابل اجرای Backend ساخته شد: احراز هویت امن (ورود، نشست، خروج)، کنترل سطح دسترسی (RBAC)، مدیریت کاربران، کلیدهای API برای نرم‌افزارهای بیرونی، ثبت گزارش عملیات و درخواست‌ها، و مستندات تعاملی Swagger. تمام ۴۹ تست خودکار پاس شد و پوشش کد حدود ۸۶٪ است. اجرای واقعی سرور روی PostgreSQL 16 تأیید شد؛ تنها مورد باقی‌مانده، تأیید اجرای `make up` روی سیستمی است که Docker دارد (در محیط توسعه این مرحله Docker در دسترس نبود).",
+  "phases": [
+    { "name": "هسته اصلی", "status": "done" },
+    { "name": "اتصال GoIP", "status": "todo" },
+    { "name": "مدیریت SIM / eSIM", "status": "todo" },
+    { "name": "اتصال ایمیل (Google Workspace)", "status": "todo" },
+    { "name": "توسعه پنل مدیریت", "status": "todo" },
+    { "name": "تست و آماده‌سازی استقرار", "status": "todo" }
+  ],
+  "tasks": [
+    { "task": "ساختار پروژه Go، Makefile و Docker Compose (Go + PostgreSQL)", "status": "done", "note": "docker compose config معتبر است؛ build/run کانتینر در این محیط ممکن نبود" },
+    { "task": "Config از متغیر محیطی + .env.example", "status": "done", "note": "اعتبارسنجی کلیدها هنگام شروع؛ production کوکی Secure را اجباری می‌کند" },
+    { "task": "اتصال PostgreSQL با pgx و Pool", "status": "done" },
+    { "task": "Migrationهای اولیه (۹ جدول + RBAC)", "status": "done", "note": "goose، embed در باینری، اجرای خودکار هنگام شروع" },
+    { "task": "ماژول platform/crypto (AES-256-GCM)", "status": "done", "note": "با AAD؛ nonce تصادفی برای هر رمزنگاری" },
+    { "task": "User Management (CRUD)", "status": "done" },
+    { "task": "احراز هویت login/refresh/logout/me + RBAC + Seed ادمین", "status": "done", "note": "به‌علاوه logout-all" },
+    { "task": "Middlewareها: Request ID، لاگ، Rate Limit، Recover، CORS", "status": "done", "note": "به‌علاوه هدرهای امنیتی" },
+    { "task": "/health، /ready و Swagger UI با openapi.yaml", "status": "done", "note": "Swagger UI به‌صورت محلی سرو می‌شود (بدون CDN)" },
+    { "task": "ابزار گزارش PDF در tools/report", "status": "done", "note": "HTML راست‌به‌چپ + Vazirmatn داخل ریپو + Chromium" },
+    { "task": "اجرای واقعی `make up` با Docker", "status": "partial", "note": "Docker daemon در محیط توسعه نبود؛ نیاز به تأیید روی سیستم کارفرما" }
+  ],
+  "modules": [
+    ["backend/cmd/api, cmd/migrate", "نقطه ورود API و ابزار migration؛ زیردستور healthcheck برای کانتینر"],
+    ["backend/internal/platform/", "config، db، logger (JSON + ماسک اسرار)، crypto، httpx، middleware، testutil"],
+    ["backend/internal/auth/", "ورود، نشست‌ها، JWT، argon2id، احراز هویت API Key، RBAC middleware"],
+    ["backend/internal/users/", "CRUD کاربران، نقش‌ها، قفل آخرین ادمین"],
+    ["backend/internal/roles/, apiclients/, organizations/", "فهرست نقش/دسترسی، کلیدهای API، سازمان‌ها"],
+    ["backend/internal/audit/", "ثبت audit_logs (هم‌تراکنش با تغییر) و لاگ ناهمگام درخواست‌ها"],
+    ["backend/internal/operations/", "خواندن جدول operations (آماده برای مراحل بعد)"],
+    ["backend/internal/docs/, api/openapi.yaml", "OpenAPI 3.1 و Swagger UI خودمیزبان"],
+    ["backend/internal/app/", "سیم‌کشی ماژول‌ها و روتر؛ تست یکپارچه کل API"],
+    ["backend/db/migrations, db/queries", "SQL migration و کوئری‌های sqlc (کد تولیدشده: internal/platform/dbgen)"],
+    ["docker-compose.yml, backend/Dockerfile, Makefile, .env.example", "اجرا و پیکربندی"],
+    ["tools/report/", "تولید گزارش PDF فارسی (build.js + data/ + fonts/)"],
+    ["docs/, CLAUDE.md", "سند فنی، PROGRESS.md، راهنمای Claude Code"]
+  ],
+  "endpoints": [
+    ["POST", "/api/v1/auth/login", "ورود (rate limit روی IP و ایمیل)"],
+    ["POST", "/api/v1/auth/refresh", "چرخش refresh token (کوکی HttpOnly) و دریافت access token"],
+    ["POST", "/api/v1/auth/logout", "لغو نشست فعلی"],
+    ["POST", "/api/v1/auth/logout-all", "لغو همه نشست‌های کاربر"],
+    ["GET", "/api/v1/auth/me", "کاربر فعلی با نقش‌ها و دسترسی‌ها"],
+    ["GET, POST", "/api/v1/users", "فهرست (جستجو/فیلتر/صفحه‌بندی) و ایجاد کاربر"],
+    ["GET, PATCH", "/api/v1/users/{id}", "مشاهده و ویرایش (نام، وضعیت، رمز)"],
+    ["POST", "/api/v1/users/{id}/roles", "جایگزینی نقش‌های کاربر"],
+    ["GET", "/api/v1/users/{id}/services", "سرویس‌های اختصاص‌یافته (فعلاً خالی تا مراحل بعد)"],
+    ["GET", "/api/v1/roles، /api/v1/permissions", "فهرست نقش‌ها و دسترسی‌ها"],
+    ["GET, POST, DELETE", "/api/v1/api-clients[/{id}]", "مدیریت کلیدهای API (کلید فقط یک‌بار نمایش داده می‌شود)"],
+    ["GET, POST, GET, PATCH", "/api/v1/organizations[/{id}]", "مدیریت سازمان‌ها"],
+    ["GET", "/api/v1/operations[/{id}]", "فهرست و جزئیات عملیات روی سرویس‌های بیرونی"],
+    ["GET", "/api/v1/logs/audit، /api/v1/logs/requests", "گزارش audit و درخواست‌های API"],
+    ["GET", "/api/v1/health، /ready، /docs، /openapi.yaml", "سلامت، آمادگی، Swagger UI و مشخصات OpenAPI (به‌علاوه /health و /ready در ریشه)"]
+  ],
+  "db": [
+    ["00001_users_rbac", "users, roles, permissions, role_permissions, user_roles", "ایمیل یکتا (بدون حساسیت به حروف)؛ ۳ نقش و ۹ دسترسی اولیه seed می‌شود"],
+    ["00002_sessions_clients_orgs", "sessions, api_clients, organizations", "فقط هش refresh token و کلید API ذخیره می‌شود"],
+    ["00003_logs_operations", "audit_logs, api_request_logs, operations", "operations.idempotency_key یکتا برای جلوگیری از اجرای تکراری"]
+  ],
+  "tests": {
+    "total": 49, "passed": 49, "failed": 0, "skipped": 0, "coverage_total": 86,
+    "coverage": [
+      ["internal/auth", 88.0], ["internal/users", 87.2], ["internal/app (سیم‌کشی + API)", 92.3],
+      ["internal/audit", 89.3], ["internal/apiclients", 83.8], ["internal/organizations", 81.8],
+      ["internal/roles", 86.2], ["internal/operations", 66.7],
+      ["platform/config", 94.1], ["platform/crypto", 85.0], ["platform/httpx", 98.1],
+      ["platform/logger", 100.0], ["platform/middleware", 95.1]
+    ],
+    "note": "همه تست‌ها با `-race` اجرا شدند. تست‌های دیتابیس روی PostgreSQL 16 واقعی هستند (هر تست یک دیتابیس جدید). Coverage لایه سرویس (auth و users) بالاتر از حد ۷۰٪ سند است؛ ماژول operations فعلاً فقط خواندنی است و تا مرحله ۳ پوشش کمتری دارد."
+  },
+  "run": [
+    { "title": "راه‌اندازی کامل با Docker (روی سیستمی که Docker دارد)", "cmd": "make up\n# Swagger UI: http://localhost:8080/api/v1/docs" },
+    { "title": "اجرای تست‌ها (روی PostgreSQL محلی یا با testcontainers)", "cmd": "make test\n# یا: TEST_DATABASE_URL=postgres://user:pass@localhost:5432/postgres?sslmode=disable make test-race" },
+    { "title": "بازتولید کد کوئری‌ها و گزارش", "cmd": "make sqlc\nmake report PHASE=1" }
+  ],
+  "decisions": [
+    ["repository = کد تولیدشده sqlc", "از لایه repository دستی صرف‌نظر شد تا کد تکراری نشود؛ کوئری‌ها تایپ‌شده و در db/queries هستند."],
+    ["Go 1.26", "نسخه فعلی وابستگی‌ها این را می‌خواهند؛ با «Go 1.23+» سند سازگار است."],
+    ["دسترسی‌ها در هر درخواست زنده از DB خوانده می‌شود", "لغو نشست، غیرفعال‌سازی کاربر یا تغییر نقش بلافاصله اعمال می‌شود، بدون انتظار برای انقضای ۱۵ دقیقه‌ای توکن."],
+    ["Refresh token چرخشی با کوکی HttpOnly + SameSite=Strict", "جلوگیری از سرقت توکن توسط جاوااسکریپت و CSRF؛ توکن قدیمی بعد از چرخش بلافاصله باطل است."],
+    ["argon2id با پارامترهای OWASP (۱۹ MiB، t=2، p=1)", "استاندارد امروز برای هش رمز؛ برای ایمیل ناموجود هم هش ساختگی محاسبه می‌شود (جلوگیری از شناسایی کاربران از روی زمان پاسخ)."],
+    ["کلید API: فقط SHA-256 ذخیره می‌شود، scope = کد permission", "نشت دیتابیس کلید را فاش نمی‌کند؛ هر کلید rate limit مستقل دارد."],
+    ["audit هم‌تراکنش برای کاربران", "هیچ تغییری بدون ردپا ثبت نمی‌شود؛ رمز و هش هرگز در before/after نیستند."],
+    ["لاگ درخواست با الگوی مسیر (/users/{id})", "کاهش cardinality و جلوگیری از ورود شناسه/توکن در لاگ؛ query string و body ثبت نمی‌شود."],
+    ["آخرین ادمین فعال محافظت می‌شود", "جلوگیری از قفل شدن کل سیستم با غیرفعال‌سازی یا حذف نقش آخرین ادمین."]
+  ],
+  "risks": [
+    ["اجرای واقعی Docker تأیید نشد", "Docker daemon در محیط توسعه نبود. docker-compose.yml معتبر است و باینری واقعی روی PostgreSQL 16 اجرا و تست شد؛ اما `make up` باید یک‌بار روی سیستم کارفرما اجرا شود."],
+    ["Rate limit درون‌حافظه", "فقط برای یک نمونه API درست است؛ برای چند نمونه باید به Redis منتقل شود (بدهی فنی، قبل از مقیاس‌پذیری)."],
+    ["Swagger UI حدود ۲ مگابایت به باینری اضافه می‌کند", "قابل قبول؛ جایگزین CDN نشد تا شبکه خارجی لازم نباشد."],
+    ["رمز ادمین اولیه در .env", "پس از اولین ورود باید تغییر کند و ADMIN_PASSWORD از .env حذف شود."],
+    ["هنوز backup خودکار، TLS و Reverse Proxy نیست", "طبق سند در مرحله ۶ انجام می‌شود."]
+  ],
+  "client_needs": [
+    "مرحله ۲ (GoIP): مدل دقیق دستگاه، نسخه Firmware، مستندات API/پروتکل رسمی (در docs/vendor/goip/) و در صورت امکان دسترسی شبکه خصوصی به یک دستگاه تست. اگر فراهم نیست، فقط Interface + Mock + Migration ساخته می‌شود.",
+    "اجرای `make up` روی سیستم/سرور دارای Docker و تأیید بالا آمدن سیستم (لطفاً نتیجه را اعلام کنید).",
+    "تأیید صریح برای شروع مرحله ۲: «شروع مرحله ۲»",
+    "(برای مراحل بعد، از همین حالا قابل تهیه) نام تأمین‌کننده eSIM + مستندات و کلید Sandbox؛ دامنه Workspace + سرویس‌اکانت + ایمیل Super Admin."
+  ],
+  "next_plan": [
+    "بررسی مستندات GoIP و تعیین روش ارتباط (HTTP / SMPP / …)",
+    "تعریف Interface `DeviceAdapter` (GetStatus، GetPorts، …) و Mock",
+    "Migration: devices، device_ports، device_events، providers",
+    "ثبت دستگاه با اطلاعات دسترسی رمزنگاری‌شده (AES-256-GCM)",
+    "Endpointهای Devices + Poller زمان‌بندی‌شده + تشخیص قطع اتصال + ثبت رویداد",
+    "افزودن دسترسی‌های devices:* به RBAC و OpenAPI"
+  ]
+}

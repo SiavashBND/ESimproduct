@@ -1,0 +1,418 @@
+openapi: 3.1.0
+info:
+  title: eSIM / GoIP / Workspace Management API
+  version: 1.0.0
+  description: |
+    Central backend API. All paths are prefixed with `/api/v1`.
+    Authenticate with `Authorization: Bearer <access_token>` (users) or `X-API-Key` (external software).
+    Errors always use `{ "error": { "code", "message", "request_id", "details"? } }`.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+  - apiKeyAuth: []
+tags:
+  - { name: Auth }
+  - { name: Users }
+  - { name: Roles }
+  - { name: API Clients }
+  - { name: Organizations }
+  - { name: Operations }
+  - { name: Logs }
+  - { name: System }
+paths:
+  /health:
+    get: { tags: [System], summary: Liveness probe, security: [], responses: { "200": { description: OK } } }
+  /ready:
+    get:
+      tags: [System]
+      summary: Readiness probe (checks the database)
+      security: []
+      responses: { "200": { description: Ready }, "503": { description: Not ready } }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in with email and password
+      description: Returns a 15-minute access token; sets the refresh token in an HttpOnly cookie.
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/LoginRequest" } } }
+      responses:
+        "200": { description: Logged in, content: { application/json: { schema: { $ref: "#/components/schemas/TokenResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate the refresh token cookie and get a new access token
+      security: []
+      responses:
+        "200": { description: Refreshed, content: { application/json: { schema: { $ref: "#/components/schemas/TokenResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke the current session
+      security: [{ bearerAuth: [] }]
+      responses: { "204": { description: Logged out }, "401": { $ref: "#/components/responses/Error" } }
+  /auth/logout-all:
+    post:
+      tags: [Auth]
+      summary: Revoke every session of the current user
+      security: [{ bearerAuth: [] }]
+      responses: { "204": { description: All sessions revoked }, "401": { $ref: "#/components/responses/Error" } }
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user with roles and permissions
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/UserInfo" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+  /users:
+    get:
+      tags: [Users]
+      summary: List users (permission users:read)
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+        - { name: q, in: query, schema: { type: string }, description: Search name or email }
+        - { name: status, in: query, schema: { type: string, enum: [active, disabled] } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/UserPage" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Users]
+      summary: Create a user (permission users:write)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateUser" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /users/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Users]
+      summary: Get a user (users:read)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [Users]
+      summary: Update name, status or password (users:write)
+      description: Disabling a user or changing the password revokes all of their sessions.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/UpdateUser" } } }
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /users/{id}/roles:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [Users]
+      summary: Replace the roles of a user (users:write)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [roles]
+              properties: { roles: { type: array, items: { type: string }, example: [operator] } }
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /users/{id}/services:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Users]
+      summary: Services assigned to a user (users:read; empty until later phases)
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /roles:
+    get:
+      tags: [Roles]
+      summary: List roles with their permissions (roles:read)
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Role" } } } } } } } }
+  /permissions:
+    get:
+      tags: [Roles]
+      summary: List permissions (roles:read)
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Permission" } } } } } } } }
+  /api-clients:
+    get:
+      tags: [API Clients]
+      summary: List API clients (api_clients:read)
+      parameters: [{ $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Offset" }]
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/APIClientPage" } } } } }
+    post:
+      tags: [API Clients]
+      summary: Create an API client (api_clients:write). The key is shown only once.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateAPIClient" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/APIClientCreated" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /api-clients/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    delete:
+      tags: [API Clients]
+      summary: Revoke an API client (api_clients:write)
+      responses: { "204": { description: Revoked }, "404": { $ref: "#/components/responses/Error" } }
+  /organizations:
+    get:
+      tags: [Organizations]
+      summary: List organizations (organizations:read)
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+        - { name: q, in: query, schema: { type: string } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OrganizationPage" } } } } }
+    post:
+      tags: [Organizations]
+      summary: Create an organization (organizations:write)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/OrganizationInput" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Organization" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /organizations/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Organizations]
+      summary: Get an organization (organizations:read)
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Organization" } } } }, "404": { $ref: "#/components/responses/Error" } }
+    patch:
+      tags: [Organizations]
+      summary: Update an organization (organizations:write)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/OrganizationInput" } } }
+      responses: { "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/Organization" } } } }, "404": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" } }
+  /operations:
+    get:
+      tags: [Operations]
+      summary: List operations on external systems (operations:read)
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+        - { name: kind, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [pending, running, succeeded, failed] } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OperationPage" } } } } }
+  /operations/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Operations]
+      summary: Get one operation (operations:read)
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Operation" } } } }, "404": { $ref: "#/components/responses/Error" } }
+  /logs/audit:
+    get:
+      tags: [Logs]
+      summary: Audit log (logs:read)
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+        - { name: entity, in: query, schema: { type: string } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: actor_id, in: query, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AuditPage" } } } } }
+  /logs/requests:
+    get:
+      tags: [Logs]
+      summary: API request log (logs:read)
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+        - { name: status_min, in: query, schema: { type: integer, minimum: 100, maximum: 599 } }
+        - { name: path, in: query, schema: { type: string } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RequestLogPage" } } } } }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+    apiKeyAuth: { type: apiKey, in: header, name: X-API-Key }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    Offset: { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+  responses:
+    Error:
+      description: Error
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code: { type: string, example: USER_NOT_FOUND }
+            message: { type: string }
+            request_id: { type: string }
+            details: { type: object, additionalProperties: { type: string } }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties: { email: { type: string, format: email }, password: { type: string, format: password } }
+    TokenResponse:
+      type: object
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, example: Bearer }
+        expires_in: { type: integer, example: 900 }
+        user: { $ref: "#/components/schemas/UserInfo" }
+    UserInfo:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        full_name: { type: string }
+        email: { type: string }
+        roles: { type: array, items: { type: string } }
+        permissions: { type: array, items: { type: string } }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        full_name: { type: string }
+        email: { type: string }
+        status: { type: string, enum: [active, disabled] }
+        roles: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    UserPage:
+      allOf:
+        - { $ref: "#/components/schemas/PageMeta" }
+        - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/User" } } } }
+    CreateUser:
+      type: object
+      required: [full_name, email, password]
+      properties:
+        full_name: { type: string }
+        email: { type: string, format: email }
+        password: { type: string, format: password, minLength: 10 }
+        roles: { type: array, items: { type: string } }
+    UpdateUser:
+      type: object
+      properties:
+        full_name: { type: string }
+        status: { type: string, enum: [active, disabled] }
+        password: { type: string, format: password, minLength: 10 }
+    Role:
+      type: object
+      properties: { name: { type: string }, description: { type: string }, permissions: { type: array, items: { type: string } } }
+    Permission:
+      type: object
+      properties: { code: { type: string }, description: { type: string } }
+    PageMeta:
+      type: object
+      properties: { total: { type: integer, format: int64 }, limit: { type: integer }, offset: { type: integer } }
+    APIClient:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        key_prefix: { type: string }
+        scopes: { type: array, items: { type: string } }
+        rate_limit: { type: integer, description: Requests per minute }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+    APIClientCreated:
+      allOf:
+        - { $ref: "#/components/schemas/APIClient" }
+        - { type: object, properties: { api_key: { type: string, description: Shown only once } } }
+    APIClientPage:
+      allOf:
+        - { $ref: "#/components/schemas/PageMeta" }
+        - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/APIClient" } } } }
+    CreateAPIClient:
+      type: object
+      required: [name, scopes]
+      properties:
+        name: { type: string }
+        scopes: { type: array, items: { type: string }, example: ["organizations:read"] }
+        rate_limit: { type: integer, default: 120 }
+    Organization:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        domain: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    OrganizationInput:
+      type: object
+      properties: { name: { type: string }, domain: { type: string, example: example.com } }
+    OrganizationPage:
+      allOf:
+        - { $ref: "#/components/schemas/PageMeta" }
+        - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Organization" } } } }
+    Operation:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string }
+        target: { type: string }
+        idempotency_key: { type: [string, "null"] }
+        status: { type: string, enum: [pending, running, succeeded, failed] }
+        attempts: { type: integer }
+        result: { type: [object, "null"] }
+        error: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+    OperationPage:
+      allOf:
+        - { $ref: "#/components/schemas/PageMeta" }
+        - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Operation" } } } }
+    AuditEntry:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        actor_id: { type: [string, "null"], format: uuid }
+        actor_type: { type: string }
+        action: { type: string, example: user.create }
+        entity: { type: string }
+        entity_id: { type: string }
+        before: { type: [object, "null"] }
+        after: { type: [object, "null"] }
+        ip: { type: string }
+        request_id: { type: string }
+        created_at: { type: string, format: date-time }
+    AuditPage:
+      allOf:
+        - { $ref: "#/components/schemas/PageMeta" }
+        - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/AuditEntry" } } } }
+    RequestLog:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        request_id: { type: string }
+        actor_id: { type: [string, "null"], format: uuid }
+        actor_type: { type: string }
+        method: { type: string }
+        path: { type: string }
+        status: { type: integer }
+        latency_ms: { type: integer }
+        ip: { type: string }
+        created_at: { type: string, format: date-time }
+    RequestLogPage:
+      allOf:
+        - { $ref: "#/components/schemas/PageMeta" }
+        - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RequestLog" } } } }

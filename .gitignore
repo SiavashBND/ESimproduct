@@ -1,0 +1,23 @@
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+*service-account*.json
+
+# build / test output
+backend/bin/
+backend/cover.out
+*.test
+node_modules/
+.next/
+panel/out/
+
+# editor / OS
+.idea/
+.vscode/
+.DS_Store
+
+# generated report intermediates (final PDFs are committed)
+docs/reports/*.html

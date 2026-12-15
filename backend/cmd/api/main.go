@@ -1,0 +1,115 @@
+// Command api runs the HTTP API server.
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/siavashbnd/esimproduct/backend/internal/app"
+	"github.com/siavashbnd/esimproduct/backend/internal/audit"
+	"github.com/siavashbnd/esimproduct/backend/internal/auth"
+	"github.com/siavashbnd/esimproduct/backend/internal/platform/config"
+	"github.com/siavashbnd/esimproduct/backend/internal/platform/db"
+	"github.com/siavashbnd/esimproduct/backend/internal/platform/logger"
+	"github.com/siavashbnd/esimproduct/backend/internal/platform/middleware"
+)
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(healthcheck())
+	}
+	if err := run(); err != nil {
+		slog.Error("fatal", "error", err)
+		os.Exit(1)
+	}
+}
+
+// healthcheck probes the local /health endpoint; used by the container HEALTHCHECK
+// because the distroless runtime image has no curl.
+func healthcheck() int {
+	addr := os.Getenv("HTTP_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	if strings.HasPrefix(addr, ":") {
+		addr = "127.0.0.1" + addr
+	}
+	c := http.Client{Timeout: 3 * time.Second}
+	resp, err := c.Get("http://" + addr + "/health")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	log := logger.New(os.Stdout, cfg.LogLevel)
+	slog.SetDefault(log)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := db.Migrate(ctx, cfg.DatabaseURL); err != nil {
+		return err
+	}
+	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	reqLog := audit.NewRequestLogWriter(pool, log)
+	defer reqLog.Close()
+
+	handler, svcs, err := app.New(app.Deps{
+		Cfg: cfg, Log: log, Pool: pool, Hasher: auth.NewHasher(auth.DefaultHashParams),
+		Limiter: middleware.NewLimiter(ctx), ReqLog: reqLog,
+	})
+	if err != nil {
+		return err
+	}
+
+	if cfg.AdminEmail != "" && cfg.AdminPassword != "" {
+		created, err := svcs.Users.EnsureAdmin(ctx, cfg.AdminEmail, cfg.AdminPassword, cfg.AdminName)
+		if err != nil {
+			return err
+		}
+		if created {
+			log.Info("bootstrap administrator created", "email", cfg.AdminEmail)
+		}
+	}
+
+	srv := &http.Server{
+		Addr: cfg.HTTPAddr, Handler: handler,
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second,
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		log.Info("api listening", "addr", cfg.HTTPAddr, "env", cfg.Env)
+		errCh <- srv.ListenAndServe()
+	}()
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-ctx.Done():
+		log.Info("shutting down")
+		sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return srv.Shutdown(sctx)
+	}
+	return nil
+}
