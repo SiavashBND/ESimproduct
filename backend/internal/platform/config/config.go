@@ -34,6 +34,11 @@ type Config struct {
 
 	RateLimitPerMin      int // per IP (anonymous) and per user
 	LoginRateLimitPerMin int // per IP and per email on login
+
+	DevicePollInterval time.Duration // 0 disables the background poller
+	DeviceOfflineAfter int           // consecutive failed syncs before a device is offline
+	DeviceCallTimeout  time.Duration
+	EnableMockAdapter  bool // register the in-memory GoIP mock (never in production)
 }
 
 // Load reads configuration from the process environment.
@@ -100,7 +105,16 @@ func load(get func(string) string) (*Config, error) {
 		RateLimitPerMin:      num("RATE_LIMIT_PER_MIN", 300),
 		LoginRateLimitPerMin: num("LOGIN_RATE_LIMIT_PER_MIN", 10),
 	}
+	c.DeviceOfflineAfter = num("DEVICE_OFFLINE_THRESHOLD", 3)
+	c.DeviceCallTimeout = dur("DEVICE_CALL_TIMEOUT", 15*time.Second)
+	c.DevicePollInterval = 60 * time.Second
+	if v := strings.TrimSpace(get("DEVICE_POLL_INTERVAL")); v == "0" {
+		c.DevicePollInterval = 0
+	} else if v != "" {
+		c.DevicePollInterval = dur("DEVICE_POLL_INTERVAL", 60*time.Second)
+	}
 	c.CookieSecure = boolean("COOKIE_SECURE", c.Env == "production")
+	c.EnableMockAdapter = boolean("ENABLE_MOCK_ADAPTER", c.Env != "production")
 	for _, o := range strings.Split(get("CORS_ORIGINS"), ",") {
 		if o = strings.TrimSpace(o); o != "" {
 			c.CORSOrigins = append(c.CORSOrigins, o)

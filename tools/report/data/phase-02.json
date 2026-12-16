@@ -1,0 +1,91 @@
+{
+  "date": "2026-12-16",
+  "title": "اتصال GoIP",
+  "summary": "همه بخش‌های مرحله ۲ که به پروتکل دستگاه وابسته نیستند ساخته و تست شد: ثبت دستگاه با اطلاعات دسترسی رمزنگاری‌شده، وضعیت دستگاه و پورت‌ها، Poller زمان‌بندی‌شده، ثبت رویداد، تشخیص قطع و وصل شدن و همگام‌سازی دستی بدون اجرای تکراری. چون مستندات رسمی GoIP هنوز در docs/vendor/goip قرار داده نشده، طبق قانون «بدون فرض» Adapter واقعی نوشته نشد و تنها Interface و Mock وجود دارد. با رسیدن مستندات، فقط یک پیاده‌سازی Adapter اضافه می‌شود و بقیه سیستم بدون تغییر کار می‌کند.",
+  "phases": [
+    { "name": "هسته اصلی", "status": "done" },
+    { "name": "اتصال GoIP (Adapter واقعی منتظر مستندات)", "status": "partial" },
+    { "name": "مدیریت SIM / eSIM", "status": "todo" },
+    { "name": "اتصال ایمیل (Google Workspace)", "status": "todo" },
+    { "name": "توسعه پنل مدیریت", "status": "todo" },
+    { "name": "تست و آماده‌سازی استقرار", "status": "todo" }
+  ],
+  "tasks": [
+    { "task": "بررسی مستندات دستگاه در docs/vendor/goip و تعیین روش ارتباط", "status": "todo", "note": "پوشه خالی است؛ روش ارتباط (HTTP/SMPP/…) تعیین نشد" },
+    { "task": "تعریف Interface DeviceAdapter (GetStatus، GetPorts)", "status": "done", "note": "حالت‌های پورت و خطاهای استاندارد (ErrUnreachable، ErrAuth) هم تعریف شد" },
+    { "task": "GoIP Adapter بر اساس مستندات واقعی", "status": "todo", "note": "مسدود: نیاز به مستندات؛ Mock کامل آماده است" },
+    { "task": "Mock برای تست", "status": "done", "note": "قابل برنامه‌ریزی (پورت‌ها، خطا)، شمارش فراخوانی‌ها" },
+    { "task": "Migration: devices، device_ports، device_events، providers", "status": "done", "note": "رفت‌وبرگشت (up/down/up) تست شد" },
+    { "task": "ثبت دستگاه با اطلاعات دسترسی رمزنگاری‌شده", "status": "done", "note": "AES-256-GCM با AAD = شناسه دستگاه؛ credential هرگز در API/audit نیست" },
+    { "task": "وضعیت دستگاه و پورت‌ها (Endpoint + Poller)", "status": "done", "note": "Poller با همزمانی محدود (۵)، قابل خاموش شدن؛ روی سرور واقعی با Mock تأیید شد" },
+    { "task": "ثبت رویدادها و خطاها، تشخیص قطع اتصال", "status": "done", "note": "آستانه قابل تنظیم؛ بدون سیل رویداد هنگام قطعی طولانی" },
+    { "task": "Endpointهای Devices در OpenAPI", "status": "done" },
+    { "task": "تست با دستگاه واقعی", "status": "todo", "note": "نیازمند دسترسی شبکه به دستگاه تست" }
+  ],
+  "modules": [
+    ["backend/internal/devices/domain.go", "DeviceAdapter (Port)، Connection، حالت‌های پورت، خطاهای استاندارد، Registry"],
+    ["backend/internal/devices/service.go", "ثبت/ویرایش/حذف، رمزنگاری credential، وضعیت، پورت‌ها، رویدادها"],
+    ["backend/internal/devices/sync.go", "منطق sync، تشخیص قطع/وصل، عملیات دستی idempotent، Poller"],
+    ["backend/internal/devices/handler.go", "Endpointهای HTTP و مخفی‌سازی آدرس دستگاه برای کاربران بدون devices:write"],
+    ["backend/internal/devices/adapter/goip/mock.go", "Mock قابل برنامه‌ریزی (تنها پیاده‌سازی Adapter فعلی)"],
+    ["backend/internal/operations/store.go", "اجرای عملیات با Idempotency-Key و ثبت در جدول operations"],
+    ["backend/db/migrations/00004_devices.sql، db/queries/devices.sql", "جداول، دسترسی‌های devices:read/write و کوئری‌ها"],
+    ["backend/internal/platform/config، cmd/api/main.go، internal/app", "تنظیمات Poller، ثبت Adapterها، اتصال ماژول"]
+  ],
+  "endpoints": [
+    ["GET, POST", "/api/v1/devices", "فهرست (جستجو/وضعیت/صفحه‌بندی) و ثبت دستگاه"],
+    ["GET, PATCH, DELETE", "/api/v1/devices/{id}", "مشاهده، ویرایش (شامل credential)، حذف"],
+    ["GET", "/api/v1/devices/{id}/status", "آخرین وضعیت و خلاصه پورت‌ها (بدون تماس با دستگاه)"],
+    ["GET", "/api/v1/devices/{id}/ports", "وضعیت پورت‌ها"],
+    ["GET", "/api/v1/devices/{id}/events", "رویدادها و خطاها (فیلتر نوع و شدت)"],
+    ["POST", "/api/v1/devices/{id}/sync", "تماس فوری با دستگاه؛ هدر Idempotency-Key؛ نتیجه در operation"]
+  ],
+  "db": [
+    ["00004_devices", "providers, devices, device_ports, device_events", "رمز دستگاه فقط در credentials_encrypted؛ name و host:port یکتا؛ دسترسی‌های devices:read (admin/operator/viewer) و devices:write (admin/operator)؛ line_id بعداً در مرحله ۳ به sim_lines وصل می‌شود"]
+  ],
+  "tests": {
+    "total": 65, "passed": 65, "failed": 0, "skipped": 0, "coverage_total": 87,
+    "coverage": [
+      ["internal/devices", 85.7], ["internal/devices/adapter/goip (Mock)", 97.0], ["internal/operations", 81.5],
+      ["internal/app", 92.7], ["internal/auth", 88.0], ["internal/users", 87.2], ["platform/config", 96.6], ["platform/db (migration round-trip)", 76.5]
+    ],
+    "note": "۱۶ تست جدید: تنظیمات، رفت‌وبرگشت migrationها، رمزنگاری و اتصال credential به دستگاه، مخفی‌سازی آدرس، همگام‌سازی، تغییر پورت، قطع/وصل و نبود سیل رویداد، خطای رمز، Idempotency، Poller و API کامل با RBAC. همه با -race و روی PostgreSQL 16 واقعی."
+  },
+  "run": [
+    { "title": "اجرای تست‌ها", "cmd": "make test-race" },
+    { "title": "تجربه با Mock (در حالت development فعال است)", "cmd": "# create a device with adapter \"mock\" and password \"mock-pass\" from Swagger:\n# POST /api/v1/devices  then  POST /api/v1/devices/{id}/sync\n# hosts containing the word \"down\" simulate an unreachable device" },
+    { "title": "تنظیمات Poller در .env", "cmd": "DEVICE_POLL_INTERVAL=60s\nDEVICE_OFFLINE_THRESHOLD=3\nENABLE_MOCK_ADAPTER=true" }
+  ],
+  "decisions": [
+    ["Adapter واقعی نوشته نشد", "قانون «بدون فرض» (بخش ۰.۳): بدون مستندات، هر پروتکلی حدس بود و ممکن بود به دستگاه آسیب بزند یا اشتباه گزارش دهد."],
+    ["آدرس دستگاه فقط برای devices:write", "طبق سند، آدرس دستگاه به کاربر عادی برنگردد؛ کلیدهای API فقط‌خواندنی هم آدرس نمی‌بینند."],
+    ["credential با AAD = شناسه دستگاه", "کپی کردن ciphertext به ردیف دستگاه دیگر قابل رمزگشایی نیست."],
+    ["آستانه ۳ شکست متوالی برای offline", "جلوگیری از هشدار کاذب با یک تایم‌اوت؛ قابل تنظیم با DEVICE_OFFLINE_THRESHOLD."],
+    ["یک رویداد برای هر دوره قطعی", "جلوگیری از پر شدن جدول رویدادها (Poller هر دقیقه اجرا می‌شود)."],
+    ["خطای رمز اشتباه، دستگاه را offline نمی‌کند", "دستگاه در دسترس است؛ مشکل از credential است (رویداد device.auth_failed ثبت می‌شود)."],
+    ["Sync دستی همیشه HTTP 200 می‌دهد", "نتیجه (موفق/ناموفق و علت) داخل operation است تا replay با Idempotency-Key یکسان رفتار کند."],
+    ["قفل جداگانه برای هر دستگاه", "Poller و sync دستی هم‌زمان شمارنده شکست را خراب نمی‌کنند."]
+  ],
+  "risks": [
+    ["GoIP Adapter واقعی وجود ندارد", "تا رسیدن مستندات، سیستم فقط با Mock کار می‌کند. در production ثبت adapter «mock» به‌طور پیش‌فرض غیرفعال است، یعنی تا آن زمان در production دستگاهی قابل ثبت نیست."],
+    ["نگاشت حالت‌ها و مقیاس سیگنال حدسی است", "حالت‌های پورت (up/down/no_sim/error) و سیگنال ۰..۱۰۰ طراحی داخلی ما هستند؛ ممکن است بعد از دیدن مستندات تغییر کنند."],
+    ["قفل sync درون‌حافظه است", "فقط برای یک نمونه API درست است (مانند rate limit)؛ برای چند نمونه باید به قفل دیتابیس (advisory lock) تبدیل شود."],
+    ["Docker هنوز روی سیستم کارفرما تأیید نشده", "از مرحله ۱ باقی مانده است."],
+    ["رمز دستگاه در حالت عادی قابل بازیابی توسط خود سیستم است", "ناگزیر است (سیستم باید به دستگاه وصل شود)؛ حفاظت: کلید MASTER_KEY فقط در محیط. چرخش کلید هنوز پیاده نشده (بدهی فنی)."]
+  ],
+  "client_needs": [
+    "مستندات رسمی GoIP در docs/vendor/goip/: مدل دقیق، نسخه Firmware، روش ارتباط (HTTP/SMPP/…)، نحوه احراز هویت، فرمت وضعیت و پورت‌ها.",
+    "در صورت امکان: دسترسی شبکه خصوصی (VPN/WireGuard) به یک دستگاه تست برای تست واقعی.",
+    "تصمیم: مرحله ۲ را «تمام‌شده با Mock» بپذیریم و Adapter واقعی را بعداً اضافه کنیم، یا قبل از مرحله ۳ منتظر مستندات بمانیم؟",
+    "برای مرحله ۳: نام تأمین‌کننده eSIM، مستندات API و کلید Sandbox.",
+    "تأیید صریح برای شروع مرحله بعد: «شروع مرحله ۳»"
+  ],
+  "next_plan": [
+    "Migration: operators، sim_lines، esim_profiles (و اتصال device_ports.line_id به sim_lines)",
+    "CRUD خطوط و اپراتورها، اختصاص خط به کاربر و پورت دستگاه",
+    "Interface ESimProvider + Mock",
+    "Sync زمان‌بندی‌شده پروفایل‌ها و ثبت عملیات در operations",
+    "تاریخ فعال‌سازی/انقضا و هشدار انقضای نزدیک",
+    "(پس از رسیدن مستندات) پیاده‌سازی GoIP Adapter واقعی"
+  ]
+}

@@ -51,6 +51,44 @@ type AuditLog struct {
 	CreatedAt time.Time  `json:"created_at"`
 }
 
+type Device struct {
+	ID                   uuid.UUID  `json:"id"`
+	Name                 string     `json:"name"`
+	Model                string     `json:"model"`
+	Serial               string     `json:"serial"`
+	Adapter              string     `json:"adapter"`
+	Host                 string     `json:"host"`
+	Port                 int32      `json:"port"`
+	CredentialsEncrypted []byte     `json:"credentials_encrypted"`
+	Status               string     `json:"status"`
+	Firmware             string     `json:"firmware"`
+	LastSeenAt           *time.Time `json:"last_seen_at"`
+	LastError            string     `json:"last_error"`
+	ConsecutiveFailures  int32      `json:"consecutive_failures"`
+	CreatedAt            time.Time  `json:"created_at"`
+	UpdatedAt            time.Time  `json:"updated_at"`
+}
+
+type DeviceEvent struct {
+	ID        int64       `json:"id"`
+	DeviceID  uuid.UUID   `json:"device_id"`
+	PortNo    pgtype.Int4 `json:"port_no"`
+	Type      string      `json:"type"`
+	Severity  string      `json:"severity"`
+	Payload   []byte      `json:"payload"`
+	CreatedAt time.Time   `json:"created_at"`
+}
+
+type DevicePort struct {
+	ID        uuid.UUID   `json:"id"`
+	DeviceID  uuid.UUID   `json:"device_id"`
+	PortNo    int32       `json:"port_no"`
+	Status    string      `json:"status"`
+	Signal    pgtype.Int4 `json:"signal"`
+	LineID    *uuid.UUID  `json:"line_id"`
+	UpdatedAt time.Time   `json:"updated_at"`
+}
+
 type Operation struct {
 	ID             uuid.UUID   `json:"id"`
 	Kind           string      `json:"kind"`
@@ -76,6 +114,14 @@ type Permission struct {
 	ID          uuid.UUID `json:"id"`
 	Code        string    `json:"code"`
 	Description string    `json:"description"`
+}
+
+type Provider struct {
+	ID              uuid.UUID `json:"id"`
+	Kind            string    `json:"kind"`
+	Name            string    `json:"name"`
+	ConfigEncrypted []byte    `json:"config_encrypted"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 type Role struct {

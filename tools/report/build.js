@@ -31,7 +31,7 @@ const list = (items) => `<ul>${items.map((i) => `<li>${esc(i)}</li>`).join('')}<
 const section = (n, title, body) => `<section><h2><span class="num">${n}</span>${esc(title)}</h2>${body}</section>`;
 
 const doneCount = data.phases.filter((p) => p.status === 'done').length;
-const doingCount = data.phases.filter((p) => p.status === 'doing').length;
+const doingCount = data.phases.filter((p) => p.status === 'doing' || p.status === 'partial').length;
 const percent = Math.round(((doneCount + doingCount * 0.5) / data.phases.length) * 100);
 
 const t = data.tests;

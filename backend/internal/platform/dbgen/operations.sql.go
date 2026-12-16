@@ -12,6 +12,37 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const beginOperation = `-- name: BeginOperation :one
+INSERT INTO operations (kind, target, idempotency_key, status, attempts)
+VALUES ($1, $2, $3, 'running', 1)
+ON CONFLICT (idempotency_key) DO NOTHING
+RETURNING id, kind, target, idempotency_key, status, attempts, result, error, created_at, finished_at
+`
+
+type BeginOperationParams struct {
+	Kind           string      `json:"kind"`
+	Target         string      `json:"target"`
+	IdempotencyKey pgtype.Text `json:"idempotency_key"`
+}
+
+func (q *Queries) BeginOperation(ctx context.Context, arg BeginOperationParams) (Operation, error) {
+	row := q.db.QueryRow(ctx, beginOperation, arg.Kind, arg.Target, arg.IdempotencyKey)
+	var i Operation
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Target,
+		&i.IdempotencyKey,
+		&i.Status,
+		&i.Attempts,
+		&i.Result,
+		&i.Error,
+		&i.CreatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const countOperations = `-- name: CountOperations :one
 SELECT count(*) FROM operations
 WHERE ($1::text IS NULL OR kind = $1)
@@ -58,12 +89,70 @@ func (q *Queries) CreateOperation(ctx context.Context, arg CreateOperationParams
 	return i, err
 }
 
+const finishOperation = `-- name: FinishOperation :one
+UPDATE operations SET status = $2, result = $3, error = $4, finished_at = now()
+WHERE id = $1
+RETURNING id, kind, target, idempotency_key, status, attempts, result, error, created_at, finished_at
+`
+
+type FinishOperationParams struct {
+	ID     uuid.UUID   `json:"id"`
+	Status string      `json:"status"`
+	Result []byte      `json:"result"`
+	Error  pgtype.Text `json:"error"`
+}
+
+func (q *Queries) FinishOperation(ctx context.Context, arg FinishOperationParams) (Operation, error) {
+	row := q.db.QueryRow(ctx, finishOperation,
+		arg.ID,
+		arg.Status,
+		arg.Result,
+		arg.Error,
+	)
+	var i Operation
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Target,
+		&i.IdempotencyKey,
+		&i.Status,
+		&i.Attempts,
+		&i.Result,
+		&i.Error,
+		&i.CreatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const getOperation = `-- name: GetOperation :one
 SELECT id, kind, target, idempotency_key, status, attempts, result, error, created_at, finished_at FROM operations WHERE id = $1
 `
 
 func (q *Queries) GetOperation(ctx context.Context, id uuid.UUID) (Operation, error) {
 	row := q.db.QueryRow(ctx, getOperation, id)
+	var i Operation
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Target,
+		&i.IdempotencyKey,
+		&i.Status,
+		&i.Attempts,
+		&i.Result,
+		&i.Error,
+		&i.CreatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const getOperationByKey = `-- name: GetOperationByKey :one
+SELECT id, kind, target, idempotency_key, status, attempts, result, error, created_at, finished_at FROM operations WHERE idempotency_key = $1
+`
+
+func (q *Queries) GetOperationByKey(ctx context.Context, idempotencyKey pgtype.Text) (Operation, error) {
+	row := q.db.QueryRow(ctx, getOperationByKey, idempotencyKey)
 	var i Operation
 	err := row.Scan(
 		&i.ID,

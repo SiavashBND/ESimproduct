@@ -16,7 +16,10 @@ import (
 	"github.com/siavashbnd/esimproduct/backend/internal/app"
 	"github.com/siavashbnd/esimproduct/backend/internal/audit"
 	"github.com/siavashbnd/esimproduct/backend/internal/auth"
+	"github.com/siavashbnd/esimproduct/backend/internal/devices"
+	"github.com/siavashbnd/esimproduct/backend/internal/devices/adapter/goip"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/config"
+	"github.com/siavashbnd/esimproduct/backend/internal/platform/crypto"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/middleware"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/testutil"
 )
@@ -24,6 +27,7 @@ import (
 const adminPass = "admin-pass-12345"
 
 type env struct {
+	mock    *goip.Mock
 	t       *testing.T
 	h       http.Handler
 	reqLogs *audit.RequestLogWriter
@@ -43,13 +47,16 @@ func newEnv(t *testing.T, mutate ...func(*config.Config)) *env {
 	t.Cleanup(cancel)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	rl := audit.NewRequestLogWriter(pool, log)
-	h, svcs, err := app.New(app.Deps{Cfg: cfg, Log: log, Pool: pool,
+	cipher, err := crypto.New(make([]byte, 32))
+	require.NoError(t, err)
+	mock := goip.NewMock()
+	h, svcs, err := app.New(app.Deps{Cipher: cipher, Adapters: devices.Registry{"mock": mock}, Cfg: cfg, Log: log, Pool: pool,
 		Hasher: auth.NewHasher(auth.HashParams{MemoryKiB: 8, Time: 1, Threads: 1}), Limiter: middleware.NewLimiter(ctx), ReqLog: rl})
 	require.NoError(t, err)
 	created, err := svcs.Users.EnsureAdmin(ctx, "admin@example.com", adminPass, "Admin")
 	require.NoError(t, err)
 	require.True(t, created)
-	return &env{t: t, h: h, reqLogs: rl}
+	return &env{mock: mock, t: t, h: h, reqLogs: rl}
 }
 
 type resp struct {
@@ -402,4 +409,101 @@ func TestCORSAndSecurityHeaders(t *testing.T) {
 	h := e.do("GET", "/api/v1/health", nil, nil)
 	require.Equal(t, "nosniff", h.Header().Get("X-Content-Type-Options"))
 	require.Equal(t, "DENY", h.Header().Get("X-Frame-Options"))
+}
+
+func TestDevicesAPI(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.login("admin@example.com", adminPass)
+	A := bearer(admin)
+
+	r := e.do("POST", "/api/v1/devices", map[string]any{"name": "Tehran-1", "model": "GoIP-4", "serial": "SN1", "adapter": "mock",
+		"host": "10.9.0.1", "port": 80, "username": "admin", "password": "mock-pass"}, A)
+	require.Equal(t, 201, r.Code, r.Body.String())
+	id := r.json()["id"].(string)
+	require.NotContains(t, r.Body.String(), "mock-pass")
+	require.NotContains(t, r.Body.String(), "credentials")
+
+	require.Equal(t, "DEVICE_EXISTS", e.do("POST", "/api/v1/devices", map[string]any{"name": "tehran-1", "adapter": "mock", "host": "10.9.0.2", "port": 80}, A).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("POST", "/api/v1/devices", map[string]any{"name": "x", "adapter": "goip", "host": "h", "port": 80}, A).errCode())
+	require.Equal(t, "BAD_REQUEST", e.do("POST", "/api/v1/devices", map[string]any{"name": "x", "bogus": 1}, A).errCode())
+
+	// manual sync: idempotent
+	hdr := map[string]string{"Authorization": "Bearer " + admin, "Idempotency-Key": "sync-abc"}
+	s1 := e.do("POST", "/api/v1/devices/"+id+"/sync", nil, hdr)
+	require.Equal(t, 200, s1.Code, s1.Body.String())
+	op := s1.json()["operation"].(map[string]any)
+	require.Equal(t, "succeeded", op["status"])
+	require.Equal(t, false, s1.json()["replayed"])
+	s2 := e.do("POST", "/api/v1/devices/"+id+"/sync", nil, hdr)
+	require.Equal(t, true, s2.json()["replayed"])
+	require.Equal(t, op["id"], s2.json()["operation"].(map[string]any)["id"])
+	require.Equal(t, 2, e.mock.Calls("10.9.0.1"))
+
+	other := e.do("POST", "/api/v1/devices", map[string]any{"name": "Other", "adapter": "mock", "host": "10.9.0.3", "port": 80, "password": "mock-pass"}, A)
+	oid := other.json()["id"].(string)
+	hdr2 := map[string]string{"Authorization": "Bearer " + admin, "Idempotency-Key": "sync-abc"}
+	require.Equal(t, "IDEMPOTENCY_KEY_REUSED", e.do("POST", "/api/v1/devices/"+oid+"/sync", nil, hdr2).errCode())
+	ops := e.do("GET", "/api/v1/operations?kind=device.sync", nil, A)
+	require.EqualValues(t, 1, ops.json()["total"])
+
+	st := e.do("GET", "/api/v1/devices/"+id+"/status", nil, A)
+	require.Equal(t, 200, st.Code)
+	require.Equal(t, "online", st.json()["device"].(map[string]any)["status"])
+	require.EqualValues(t, 4, st.json()["ports"].(map[string]any)["total"])
+	pr := e.do("GET", "/api/v1/devices/"+id+"/ports", nil, A)
+	require.Len(t, pr.json()["items"], 4)
+
+	// outage → events
+	e.mock.SetError("10.9.0.1", devices.ErrUnreachable)
+	for i := 0; i < 3; i++ {
+		e.do("POST", "/api/v1/devices/"+id+"/sync", nil, A)
+	}
+	ev := e.do("GET", "/api/v1/devices/"+id+"/events?severity=error", nil, A)
+	require.Equal(t, 200, ev.Code)
+	require.EqualValues(t, 1, ev.json()["total"])
+	require.Equal(t, "device.offline", ev.json()["items"].([]any)[0].(map[string]any)["type"])
+	failed := e.do("POST", "/api/v1/devices/"+id+"/sync", nil, A)
+	require.Equal(t, 200, failed.Code)
+	require.Equal(t, "failed", failed.json()["operation"].(map[string]any)["status"])
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/devices/"+id+"/events?severity=bad", nil, A).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/devices?status=bad", nil, A).errCode())
+	require.EqualValues(t, 1, e.do("GET", "/api/v1/devices?status=offline", nil, A).json()["total"])
+
+	// RBAC: viewers see devices but never addresses; they cannot change anything
+	e.do("POST", "/api/v1/users", map[string]any{"full_name": "V", "email": "v@example.com", "password": "viewer-pass-123", "roles": []string{"viewer"}}, A)
+	V := bearer(func() string { t, _ := e.login("v@example.com", "viewer-pass-123"); return t }())
+	vl := e.do("GET", "/api/v1/devices", nil, V)
+	require.Equal(t, 200, vl.Code)
+	require.NotContains(t, vl.Body.String(), "10.9.0.1")
+	require.NotContains(t, vl.Body.String(), `"host"`)
+	vg := e.do("GET", "/api/v1/devices/"+id, nil, V)
+	require.Equal(t, 200, vg.Code)
+	require.NotContains(t, vg.Body.String(), "10.9.0.1")
+	require.Equal(t, 200, e.do("GET", "/api/v1/devices/"+id+"/status", nil, V).Code)
+	require.NotContains(t, e.do("GET", "/api/v1/devices/"+id+"/status", nil, V).Body.String(), "10.9.0.1")
+	for _, c := range []struct{ m, p string }{{"POST", "/api/v1/devices"}, {"PATCH", "/api/v1/devices/" + id}, {"DELETE", "/api/v1/devices/" + id}, {"POST", "/api/v1/devices/" + id + "/sync"}} {
+		require.Equal(t, "FORBIDDEN", e.do(c.m, c.p, map[string]any{}, V).errCode(), c.m+" "+c.p)
+	}
+	// admin sees the address
+	require.Contains(t, e.do("GET", "/api/v1/devices/"+id, nil, A).Body.String(), "10.9.0.1")
+
+	// API key with read-only scope: no address
+	k := e.do("POST", "/api/v1/api-clients", map[string]any{"name": "mon", "scopes": []string{"devices:read"}}, A).json()["api_key"].(string)
+	kr := e.do("GET", "/api/v1/devices/"+id, nil, map[string]string{"X-API-Key": k})
+	require.Equal(t, 200, kr.Code)
+	require.NotContains(t, kr.Body.String(), "10.9.0.1")
+
+	u := e.do("PATCH", "/api/v1/devices/"+id, map[string]any{"name": "Tehran-main"}, A)
+	require.Equal(t, 200, u.Code, u.Body.String())
+	require.Equal(t, "Tehran-main", u.json()["name"])
+	require.Equal(t, 204, e.do("DELETE", "/api/v1/devices/"+id, nil, A).Code)
+	require.Equal(t, "DEVICE_NOT_FOUND", e.do("GET", "/api/v1/devices/"+id, nil, A).errCode())
+	require.Equal(t, "DEVICE_NOT_FOUND", e.do("POST", "/api/v1/devices/"+id+"/sync", nil, A).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/devices/zzz", nil, A).errCode())
+
+	audit := e.do("GET", "/api/v1/logs/audit?entity=device&limit=100", nil, A).Body.String()
+	for _, a := range []string{"device.create", "device.update", "device.delete", "device.sync"} {
+		require.Contains(t, audit, a)
+	}
+	require.NotContains(t, audit, "mock-pass")
 }

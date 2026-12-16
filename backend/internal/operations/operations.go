@@ -32,7 +32,8 @@ func (h *Handler) Routes(r chi.Router, read func(http.Handler) http.Handler) {
 	r.With(read).Get("/operations/{id}", httpx.Wrap(h.get))
 }
 
-type dto struct {
+// DTO is the API representation of an operation.
+type DTO struct {
 	ID             uuid.UUID       `json:"id"`
 	Kind           string          `json:"kind"`
 	Target         string          `json:"target"`
@@ -45,8 +46,9 @@ type dto struct {
 	FinishedAt     *time.Time      `json:"finished_at"`
 }
 
-func toDTO(o dbgen.Operation) dto {
-	return dto{ID: o.ID, Kind: o.Kind, Target: o.Target, IdempotencyKey: strPtr(o.IdempotencyKey), Status: o.Status,
+// ToDTO converts a row to its API representation.
+func ToDTO(o dbgen.Operation) DTO {
+	return DTO{ID: o.ID, Kind: o.Kind, Target: o.Target, IdempotencyKey: strPtr(o.IdempotencyKey), Status: o.Status,
 		Attempts: o.Attempts, Result: o.Result, Error: strPtr(o.Error), CreatedAt: o.CreatedAt, FinishedAt: o.FinishedAt}
 }
 
@@ -80,11 +82,11 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	items := make([]dto, 0, len(rows))
+	items := make([]DTO, 0, len(rows))
 	for _, o := range rows {
-		items = append(items, toDTO(o))
+		items = append(items, ToDTO(o))
 	}
-	httpx.WriteJSON(w, http.StatusOK, httpx.Page[dto]{Items: items, Total: total, Limit: pg.Limit, Offset: pg.Offset})
+	httpx.WriteJSON(w, http.StatusOK, httpx.Page[DTO]{Items: items, Total: total, Limit: pg.Limit, Offset: pg.Offset})
 	return nil
 }
 
@@ -100,6 +102,6 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	httpx.WriteJSON(w, http.StatusOK, toDTO(o))
+	httpx.WriteJSON(w, http.StatusOK, ToDTO(o))
 	return nil
 }

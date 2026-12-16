@@ -17,6 +17,7 @@ tags:
   - { name: Roles }
   - { name: API Clients }
   - { name: Organizations }
+  - { name: Devices }
   - { name: Operations }
   - { name: Logs }
   - { name: System }
@@ -206,6 +207,102 @@ paths:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/OrganizationInput" } } }
       responses: { "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/Organization" } } } }, "404": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" } }
+  /devices:
+    get:
+      tags: [Devices]
+      summary: List GoIP devices (devices:read). host/port are returned only to callers with devices:write.
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+        - { name: q, in: query, schema: { type: string }, description: Search name or serial }
+        - { name: status, in: query, schema: { type: string, enum: [unknown, online, offline] } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DevicePage" } } } } }
+    post:
+      tags: [Devices]
+      summary: Register a device (devices:write). Credentials are stored AES-256-GCM encrypted and never returned.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateDevice" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Device" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /devices/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Devices]
+      summary: Get a device (devices:read)
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Device" } } } }, "404": { $ref: "#/components/responses/Error" } }
+    patch:
+      tags: [Devices]
+      summary: Update a device (devices:write). The adapter cannot be changed.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/UpdateDevice" } } }
+      responses: { "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/Device" } } } }, "404": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" }, "422": { $ref: "#/components/responses/Error" } }
+    delete:
+      tags: [Devices]
+      summary: Delete a device with its ports and events (devices:write)
+      responses: { "204": { description: Deleted }, "404": { $ref: "#/components/responses/Error" } }
+  /devices/{id}/status:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Devices]
+      summary: Last known status with a port summary (devices:read). Does not contact the device.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device: { $ref: "#/components/schemas/Device" }
+                  ports: { type: object, additionalProperties: { type: integer }, example: { total: 4, up: 2, no_sim: 1, down: 1 } }
+        "404": { $ref: "#/components/responses/Error" }
+  /devices/{id}/ports:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Devices]
+      summary: Last known ports (devices:read)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/DevicePort" } } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /devices/{id}/events:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Devices]
+      summary: Events and errors of a device, newest first (devices:read)
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+        - { name: type, in: query, schema: { type: string, enum: [device.online, device.offline, device.sync_failed, device.auth_failed, port.status_changed] } }
+        - { name: severity, in: query, schema: { type: string, enum: [info, warning, error] } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DeviceEventPage" } } } }, "404": { $ref: "#/components/responses/Error" } }
+  /devices/{id}/sync:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [Devices]
+      summary: Contact the device now and refresh status and ports (devices:write)
+      description: |
+        Runs as an operation (see /operations). With an `Idempotency-Key` header a repeated call returns
+        the stored operation (`replayed: true`) without contacting the device again; reusing a key for
+        another device returns 409. The HTTP status is 200 even when the device is unreachable: inspect
+        `operation.status` (`succeeded` | `failed`) and `operation.error`.
+      parameters:
+        - { name: Idempotency-Key, in: header, schema: { type: string, maxLength: 128 } }
+      responses:
+        "200":
+          description: Operation finished (or replayed)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  operation: { $ref: "#/components/schemas/Operation" }
+                  replayed: { type: boolean }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /operations:
     get:
       tags: [Operations]
@@ -364,6 +461,69 @@ components:
       allOf:
         - { $ref: "#/components/schemas/PageMeta" }
         - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Organization" } } } }
+    Device:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        model: { type: string }
+        serial: { type: string }
+        adapter: { type: string, example: mock }
+        host: { type: string, description: Only for callers with devices:write }
+        port: { type: integer, description: Only for callers with devices:write }
+        status: { type: string, enum: [unknown, online, offline] }
+        firmware: { type: string }
+        last_seen_at: { type: [string, "null"], format: date-time }
+        last_error: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DevicePage:
+      allOf:
+        - { $ref: "#/components/schemas/PageMeta" }
+        - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Device" } } } }
+    CreateDevice:
+      type: object
+      required: [name, adapter, host, port]
+      properties:
+        name: { type: string }
+        model: { type: string }
+        serial: { type: string }
+        adapter: { type: string, example: mock, description: Adapter key. Only `mock` exists until the vendor documentation is supplied. }
+        host: { type: string, example: 10.0.0.5, description: Hostname or IP (private network), no scheme or port }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string }
+        password: { type: string, format: password }
+    UpdateDevice:
+      type: object
+      properties:
+        name: { type: string }
+        model: { type: string }
+        serial: { type: string }
+        host: { type: string }
+        port: { type: integer }
+        username: { type: string }
+        password: { type: string, format: password }
+    DevicePort:
+      type: object
+      properties:
+        port_no: { type: integer }
+        status: { type: string, enum: [up, down, no_sim, error, unknown, offline] }
+        signal: { type: [integer, "null"], minimum: 0, maximum: 100 }
+        line_id: { type: [string, "null"], format: uuid }
+        updated_at: { type: string, format: date-time }
+    DeviceEvent:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        port_no: { type: [integer, "null"] }
+        type: { type: string, example: device.offline }
+        severity: { type: string, enum: [info, warning, error] }
+        payload: { type: [object, "null"] }
+        created_at: { type: string, format: date-time }
+    DeviceEventPage:
+      allOf:
+        - { $ref: "#/components/schemas/PageMeta" }
+        - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/DeviceEvent" } } } }
     Operation:
       type: object
       properties:

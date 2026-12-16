@@ -65,3 +65,23 @@ func TestCORSOrigins(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"http://a.test", "http://b.test"}, c.CORSOrigins)
 }
+
+func TestDeviceSettings(t *testing.T) {
+	c, err := load(env(valid()))
+	require.NoError(t, err)
+	require.Equal(t, time.Minute, c.DevicePollInterval)
+	require.Equal(t, 3, c.DeviceOfflineAfter)
+	require.True(t, c.EnableMockAdapter, "mock adapter is on outside production")
+
+	m := valid()
+	m["DEVICE_POLL_INTERVAL"], m["DEVICE_OFFLINE_THRESHOLD"], m["APP_ENV"], m["COOKIE_SECURE"] = "0", "5", "production", "true"
+	c, err = load(env(m))
+	require.NoError(t, err)
+	require.Zero(t, c.DevicePollInterval, "0 disables the poller")
+	require.Equal(t, 5, c.DeviceOfflineAfter)
+	require.False(t, c.EnableMockAdapter, "mock adapter is off in production")
+
+	m["DEVICE_POLL_INTERVAL"] = "soon"
+	_, err = load(env(m))
+	require.ErrorContains(t, err, "DEVICE_POLL_INTERVAL")
+}

@@ -13,10 +13,12 @@ import (
 	"github.com/siavashbnd/esimproduct/backend/internal/apiclients"
 	"github.com/siavashbnd/esimproduct/backend/internal/audit"
 	"github.com/siavashbnd/esimproduct/backend/internal/auth"
+	"github.com/siavashbnd/esimproduct/backend/internal/devices"
 	"github.com/siavashbnd/esimproduct/backend/internal/docs"
 	"github.com/siavashbnd/esimproduct/backend/internal/operations"
 	"github.com/siavashbnd/esimproduct/backend/internal/organizations"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/config"
+	"github.com/siavashbnd/esimproduct/backend/internal/platform/crypto"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/httpx"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/middleware"
 	"github.com/siavashbnd/esimproduct/backend/internal/roles"
@@ -25,18 +27,21 @@ import (
 
 // Deps are the long-lived dependencies the HTTP layer needs.
 type Deps struct {
-	Cfg     *config.Config
-	Log     *slog.Logger
-	Pool    *pgxpool.Pool
-	Hasher  *auth.Hasher
-	Limiter *middleware.Limiter
-	ReqLog  middleware.RequestSink // may be nil
+	Cfg      *config.Config
+	Log      *slog.Logger
+	Pool     *pgxpool.Pool
+	Hasher   *auth.Hasher
+	Limiter  *middleware.Limiter
+	ReqLog   middleware.RequestSink // may be nil
+	Cipher   *crypto.Cipher
+	Adapters devices.Registry // device adapters by key
 }
 
 // Services exposes constructed services (used by main for bootstrapping).
 type Services struct {
-	Users *users.Service
-	Auth  *auth.Service
+	Users   *users.Service
+	Auth    *auth.Service
+	Devices *devices.Service
 }
 
 // New builds the HTTP handler and the services behind it.
@@ -48,6 +53,8 @@ func New(d Deps) (http.Handler, *Services, error) {
 		return nil, nil, err
 	}
 	userSvc := users.NewService(d.Pool, d.Hasher, rec)
+	devSvc := devices.NewService(d.Pool, d.Cipher, d.Adapters, rec, operations.NewStore(d.Pool),
+		devices.Options{OfflineThreshold: d.Cfg.DeviceOfflineAfter, CallTimeout: d.Cfg.DeviceCallTimeout}, d.Log)
 
 	root := chi.NewRouter()
 	root.Use(
@@ -96,9 +103,10 @@ func New(d Deps) (http.Handler, *Services, error) {
 			roles.NewHandler(d.Pool).Routes(r, req("roles:read"))
 			apiclients.NewHandler(d.Pool, rec).Routes(r, req("api_clients:read"), req("api_clients:write"))
 			organizations.NewHandler(d.Pool, rec).Routes(r, req("organizations:read"), req("organizations:write"))
+			devices.NewHandler(devSvc).Routes(r, req("devices:read"), req("devices:write"))
 			audit.NewHandler(d.Pool).Routes(r, req("logs:read"))
 			operations.NewHandler(d.Pool).Routes(r, req("operations:read"))
 		})
 	})
-	return root, &Services{Users: userSvc, Auth: authSvc}, nil
+	return root, &Services{Users: userSvc, Auth: authSvc, Devices: devSvc}, nil
 }

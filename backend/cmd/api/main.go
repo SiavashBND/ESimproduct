@@ -15,7 +15,10 @@ import (
 	"github.com/siavashbnd/esimproduct/backend/internal/app"
 	"github.com/siavashbnd/esimproduct/backend/internal/audit"
 	"github.com/siavashbnd/esimproduct/backend/internal/auth"
+	"github.com/siavashbnd/esimproduct/backend/internal/devices"
+	"github.com/siavashbnd/esimproduct/backend/internal/devices/adapter/goip"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/config"
+	"github.com/siavashbnd/esimproduct/backend/internal/platform/crypto"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/db"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/logger"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/middleware"
@@ -72,7 +75,17 @@ func run() error {
 	reqLog := audit.NewRequestLogWriter(pool, log)
 	defer reqLog.Close()
 
-	handler, svcs, err := app.New(app.Deps{
+	cipher, err := crypto.New(cfg.MasterKey)
+	if err != nil {
+		return err
+	}
+	// The real GoIP adapter needs the vendor documentation (docs/vendor/goip/); until then only the mock exists.
+	adapters := devices.Registry{}
+	if cfg.EnableMockAdapter {
+		adapters["mock"] = goip.NewMock()
+	}
+
+	handler, svcs, err := app.New(app.Deps{Cipher: cipher, Adapters: adapters,
 		Cfg: cfg, Log: log, Pool: pool, Hasher: auth.NewHasher(auth.DefaultHashParams),
 		Limiter: middleware.NewLimiter(ctx), ReqLog: reqLog,
 	})
@@ -89,6 +102,8 @@ func run() error {
 			log.Info("bootstrap administrator created", "email", cfg.AdminEmail)
 		}
 	}
+
+	go svcs.Devices.RunPoller(ctx, cfg.DevicePollInterval)
 
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr, Handler: handler,
