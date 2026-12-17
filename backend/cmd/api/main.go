@@ -17,6 +17,8 @@ import (
 	"github.com/siavashbnd/esimproduct/backend/internal/auth"
 	"github.com/siavashbnd/esimproduct/backend/internal/devices"
 	"github.com/siavashbnd/esimproduct/backend/internal/devices/adapter/goip"
+	"github.com/siavashbnd/esimproduct/backend/internal/lines"
+	"github.com/siavashbnd/esimproduct/backend/internal/lines/adapter/esim"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/config"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/crypto"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/db"
@@ -85,7 +87,13 @@ func run() error {
 		adapters["mock"] = goip.NewMock()
 	}
 
-	handler, svcs, err := app.New(app.Deps{Cipher: cipher, Adapters: adapters,
+	// Same for eSIM: the provider adapter waits for the provider's API documentation (docs/vendor/esim/).
+	providers := lines.ProviderRegistry{}
+	if cfg.EnableMockAdapter {
+		providers["mock"] = esim.NewMock()
+	}
+
+	handler, svcs, err := app.New(app.Deps{Cipher: cipher, Adapters: adapters, ESimProviders: providers,
 		Cfg: cfg, Log: log, Pool: pool, Hasher: auth.NewHasher(auth.DefaultHashParams),
 		Limiter: middleware.NewLimiter(ctx), ReqLog: reqLog,
 	})
@@ -104,6 +112,8 @@ func run() error {
 	}
 
 	go svcs.Devices.RunPoller(ctx, cfg.DevicePollInterval)
+	go svcs.Lines.RunSync(ctx, cfg.ESimSyncInterval)
+	go svcs.Lines.RunMaintenance(ctx, time.Hour)
 
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr, Handler: handler,

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -18,6 +19,8 @@ import (
 	"github.com/siavashbnd/esimproduct/backend/internal/auth"
 	"github.com/siavashbnd/esimproduct/backend/internal/devices"
 	"github.com/siavashbnd/esimproduct/backend/internal/devices/adapter/goip"
+	"github.com/siavashbnd/esimproduct/backend/internal/lines"
+	"github.com/siavashbnd/esimproduct/backend/internal/lines/adapter/esim"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/config"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/crypto"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/middleware"
@@ -28,6 +31,7 @@ const adminPass = "admin-pass-12345"
 
 type env struct {
 	mock    *goip.Mock
+	esim    *esim.Mock
 	t       *testing.T
 	h       http.Handler
 	reqLogs *audit.RequestLogWriter
@@ -50,13 +54,14 @@ func newEnv(t *testing.T, mutate ...func(*config.Config)) *env {
 	cipher, err := crypto.New(make([]byte, 32))
 	require.NoError(t, err)
 	mock := goip.NewMock()
-	h, svcs, err := app.New(app.Deps{Cipher: cipher, Adapters: devices.Registry{"mock": mock}, Cfg: cfg, Log: log, Pool: pool,
+	esimMock := esim.NewMock()
+	h, svcs, err := app.New(app.Deps{Cipher: cipher, Adapters: devices.Registry{"mock": mock}, ESimProviders: lines.ProviderRegistry{"mock": esimMock}, Cfg: cfg, Log: log, Pool: pool,
 		Hasher: auth.NewHasher(auth.HashParams{MemoryKiB: 8, Time: 1, Threads: 1}), Limiter: middleware.NewLimiter(ctx), ReqLog: rl})
 	require.NoError(t, err)
 	created, err := svcs.Users.EnsureAdmin(ctx, "admin@example.com", adminPass, "Admin")
 	require.NoError(t, err)
 	require.True(t, created)
-	return &env{mock: mock, t: t, h: h, reqLogs: rl}
+	return &env{mock: mock, esim: esimMock, t: t, h: h, reqLogs: rl}
 }
 
 type resp struct {
@@ -506,4 +511,104 @@ func TestDevicesAPI(t *testing.T) {
 		require.Contains(t, audit, a)
 	}
 	require.NotContains(t, audit, "mock-pass")
+}
+
+func TestOperatorsLinesAndESimAPI(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.login("admin@example.com", adminPass)
+	A := bearer(admin)
+
+	// operators
+	r := e.do("POST", "/api/v1/operators", map[string]any{"name": "MCI", "country": "ir", "mcc_mnc": "432-11"}, A)
+	require.Equal(t, 201, r.Code, r.Body.String())
+	opID := r.json()["id"].(string)
+	require.Equal(t, "IR", r.json()["country"])
+	require.Equal(t, "43211", r.json()["mcc_mnc"])
+	require.Equal(t, "OPERATOR_EXISTS", e.do("POST", "/api/v1/operators", map[string]any{"name": "mci"}, A).errCode())
+	require.Equal(t, "OPERATOR_EXISTS", e.do("POST", "/api/v1/operators", map[string]any{"name": "Other", "mcc_mnc": "43211"}, A).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("POST", "/api/v1/operators", map[string]any{"name": "X", "country": "IRN", "mcc_mnc": "12"}, A).errCode())
+	u := e.do("PATCH", "/api/v1/operators/"+opID, map[string]any{"name": "Hamrah-e Aval"}, A)
+	require.Equal(t, 200, u.Code)
+	require.Equal(t, "43211", u.json()["mcc_mnc"], "untouched fields stay")
+	require.Equal(t, "OPERATOR_NOT_FOUND", e.do("GET", "/api/v1/operators/6f1b6f0e-0000-4000-8000-000000000001", nil, A).errCode())
+	require.EqualValues(t, 1, e.do("GET", "/api/v1/operators?q=aval", nil, A).json()["total"])
+
+	// lines
+	l := e.do("POST", "/api/v1/lines", map[string]any{"msisdn": "+98 912 111 2233", "type": "physical", "status": "active", "operator_id": opID,
+		"expires_at": time.Now().Add(5 * 24 * time.Hour).Format(time.RFC3339)}, A)
+	require.Equal(t, 201, l.Code, l.Body.String())
+	lineID := l.json()["id"].(string)
+	require.Equal(t, "+989121112233", l.json()["msisdn"])
+	require.Equal(t, "LINE_EXISTS", e.do("POST", "/api/v1/lines", map[string]any{"msisdn": "+989121112233", "type": "physical"}, A).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("POST", "/api/v1/lines", map[string]any{"msisdn": "0912", "type": "sim"}, A).errCode())
+	require.Equal(t, "BAD_REQUEST", e.do("POST", "/api/v1/lines", map[string]any{"msisdn": "+989121112233", "type": "physical", "nope": 1}, A).errCode())
+
+	exp := e.do("GET", "/api/v1/lines?expiring_days=7", nil, A)
+	require.EqualValues(t, 1, exp.json()["total"])
+	require.Equal(t, "Hamrah-e Aval", exp.json()["items"].([]any)[0].(map[string]any)["operator_name"])
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/lines?expiring_days=0", nil, A).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/lines?status=x", nil, A).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/lines?operator_id=zzz", nil, A).errCode())
+
+	// assign to a user and a device port (ports are known after a device sync)
+	uid := e.do("GET", "/api/v1/auth/me", nil, A).json()["id"].(string)
+	dev := e.do("POST", "/api/v1/devices", map[string]any{"name": "GW", "adapter": "mock", "host": "10.7.0.1", "port": 80, "password": "mock-pass"}, A).json()["id"].(string)
+	require.Equal(t, "VALIDATION_ERROR", e.do("PATCH", "/api/v1/lines/"+lineID, map[string]any{"port": map[string]any{"device_id": dev, "port_no": 1}}, A).errCode(), "ports unknown before sync")
+	e.do("POST", "/api/v1/devices/"+dev+"/sync", nil, A)
+	p := e.do("PATCH", "/api/v1/lines/"+lineID, map[string]any{"assigned_user_id": uid, "port": map[string]any{"device_id": dev, "port_no": 1}}, A)
+	require.Equal(t, 200, p.Code, p.Body.String())
+	require.Equal(t, uid, p.json()["assigned_user_id"])
+	require.EqualValues(t, 1, p.json()["port"].(map[string]any)["port_no"])
+	ports := e.do("GET", "/api/v1/devices/"+dev+"/ports", nil, A).json()["items"].([]any)
+	require.Equal(t, lineID, ports[0].(map[string]any)["line_id"])
+
+	l2 := e.do("POST", "/api/v1/lines", map[string]any{"msisdn": "+989129998877", "type": "physical"}, A).json()["id"].(string)
+	require.Equal(t, "PORT_OCCUPIED", e.do("PATCH", "/api/v1/lines/"+l2, map[string]any{"port": map[string]any{"device_id": dev, "port_no": 1}}, A).errCode())
+	clr := e.do("PATCH", "/api/v1/lines/"+lineID, json.RawMessage(`{"port":null,"expires_at":null}`), A)
+	require.Equal(t, 200, clr.Code, clr.Body.String())
+	require.Nil(t, clr.json()["port"])
+	require.Nil(t, clr.json()["expires_at"])
+	require.Equal(t, "LINE_NOT_FOUND", e.do("GET", "/api/v1/lines/6f1b6f0e-0000-4000-8000-000000000001", nil, A).errCode())
+	require.Equal(t, "LINE_NOT_ESIM", e.do("POST", "/api/v1/lines/"+lineID+"/sync", nil, A).errCode())
+
+	// eSIM line + profile + sync
+	es := e.do("POST", "/api/v1/lines", map[string]any{"iccid": "89980000000000000077", "type": "esim", "provider": "mock", "provider_ref": "p-77"}, A)
+	require.Equal(t, 201, es.Code, es.Body.String())
+	esLine := es.json()["id"].(string)
+	profID := es.json()["esim_profile_id"].(string)
+	e.esim.Set("p-77", lines.ProfileInfo{State: lines.StateActive, Usage: &lines.Usage{UsedBytes: 42}})
+	hdr := map[string]string{"Authorization": "Bearer " + admin, "Idempotency-Key": "es-1"}
+	s1 := e.do("POST", "/api/v1/esim/profiles/"+profID+"/sync", nil, hdr)
+	require.Equal(t, 200, s1.Code, s1.Body.String())
+	require.Equal(t, "succeeded", s1.json()["operation"].(map[string]any)["status"])
+	s2 := e.do("POST", "/api/v1/lines/"+esLine+"/sync", nil, hdr)
+	require.Equal(t, true, s2.json()["replayed"], "same key, same target => replay")
+	require.Equal(t, 1, e.esim.Calls("p-77"))
+	require.Equal(t, "active", e.do("GET", "/api/v1/lines/"+esLine, nil, A).json()["status"])
+	pr := e.do("GET", "/api/v1/esim/profiles/"+profID, nil, A)
+	require.Equal(t, 200, pr.Code)
+	require.Equal(t, "active", pr.json()["state"])
+	require.EqualValues(t, 42, pr.json()["usage"].(map[string]any)["used_bytes"])
+	require.EqualValues(t, 1, e.do("GET", "/api/v1/esim/profiles?state=active", nil, A).json()["total"])
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/esim/profiles?state=x", nil, A).errCode())
+	require.Equal(t, "ESIM_PROFILE_NOT_FOUND", e.do("GET", "/api/v1/esim/profiles/6f1b6f0e-0000-4000-8000-000000000001", nil, A).errCode())
+	e.esim.SetError("p-77", lines.ErrProviderUnavailable)
+	f := e.do("POST", "/api/v1/esim/profiles/"+profID+"/sync", nil, A)
+	require.Equal(t, 200, f.Code)
+	require.Equal(t, "failed", f.json()["operation"].(map[string]any)["status"])
+
+	// RBAC
+	e.do("POST", "/api/v1/users", map[string]any{"full_name": "V", "email": "v@example.com", "password": "viewer-pass-123", "roles": []string{"viewer"}}, A)
+	V := bearer(func() string { t, _ := e.login("v@example.com", "viewer-pass-123"); return t }())
+	for _, p := range []string{"/api/v1/lines", "/api/v1/operators", "/api/v1/esim/profiles", "/api/v1/lines/" + lineID} {
+		require.Equal(t, 200, e.do("GET", p, nil, V).Code, p)
+	}
+	for _, c := range []struct{ m, p string }{{"POST", "/api/v1/lines"}, {"PATCH", "/api/v1/lines/" + lineID}, {"POST", "/api/v1/lines/" + esLine + "/sync"},
+		{"POST", "/api/v1/operators"}, {"PATCH", "/api/v1/operators/" + opID}, {"POST", "/api/v1/esim/profiles/" + profID + "/sync"}} {
+		require.Equal(t, "FORBIDDEN", e.do(c.m, c.p, map[string]any{}, V).errCode(), c.m+" "+c.p)
+	}
+	audit := e.do("GET", "/api/v1/logs/audit?limit=100", nil, A).Body.String()
+	for _, a := range []string{"operator.create", "line.create", "line.update", "esim.sync"} {
+		require.Contains(t, audit, a)
+	}
 }

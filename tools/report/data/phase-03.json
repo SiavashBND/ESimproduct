@@ -1,0 +1,275 @@
+{
+ "date": "2026-12-17",
+ "title": "مدیریت SIM / eSIM",
+ "summary": "بخش‌های مرحله ۳ که به API تأمین‌کننده eSIM وابسته نیستند ساخته و تست شد: اپراتورها، خطوط فیزیکی و eSIM، اختصاص به کاربر و پورت GoIP، همگام‌سازی پروفایل (با Mock)، تاریخ فعال‌سازی/انقضا و هشدار. چون docs/vendor/esim خالی است، Adapter واقعی نوشته نشد و فقط Interface + Mock + Migration وجود دارد.",
+ "phases": [
+  {
+   "name": "هسته اصلی",
+   "status": "done"
+  },
+  {
+   "name": "اتصال GoIP (Adapter واقعی منتظر مستندات)",
+   "status": "partial"
+  },
+  {
+   "name": "مدیریت SIM / eSIM (Adapter واقعی eSIM منتظر مستندات)",
+   "status": "partial"
+  },
+  {
+   "name": "اتصال ایمیل (Google Workspace)",
+   "status": "todo"
+  },
+  {
+   "name": "توسعه پنل مدیریت",
+   "status": "todo"
+  },
+  {
+   "name": "تست و آماده‌سازی استقرار",
+   "status": "todo"
+  }
+ ],
+ "tasks": [
+  {
+   "task": "بررسی مستندات تأمین‌کننده eSIM در docs/vendor/esim",
+   "status": "todo",
+   "note": "پوشه خالی است؛ تأمین‌کننده و API مشخص نشد"
+  },
+  {
+   "task": "Migration: operators، sim_lines، esim_profiles و اتصال device_ports.line_id",
+   "status": "done",
+   "note": "migration 00005 با Down و تست رفت‌وبرگشت"
+  },
+  {
+   "task": "CRUD اپراتورها",
+   "status": "done",
+   "note": "یکتایی نام و MCC/MNC"
+  },
+  {
+   "task": "CRUD خطوط (فیزیکی و eSIM) با نرمال‌سازی MSISDN/ICCID",
+   "status": "done",
+   "note": "msisdn، iccid و type تغییرناپذیرند"
+  },
+  {
+   "task": "اختصاص خط به کاربر و به پورت دستگاه",
+   "status": "done",
+   "note": "پورت اشغال ← ۴۰۹؛ ارجاع به‌صورت tri-state (نبود/null/مقدار)"
+  },
+  {
+   "task": "Interface ESimProvider + Mock",
+   "status": "done",
+   "note": "Mock قابل‌برنامه‌ریزی برای موفقیت/خطا"
+  },
+  {
+   "task": "Sync پروفایل eSIM با عملیات idempotent",
+   "status": "done",
+   "note": "kind=esim.sync؛ خطای تأمین‌کننده داخل operation"
+  },
+  {
+   "task": "Sync زمان‌بندی‌شده",
+   "status": "done",
+   "note": "ESIM_SYNC_INTERVAL (پیش‌فرض ۱۵ دقیقه، 0=غیرفعال)"
+  },
+  {
+   "task": "هشدار انقضای نزدیک و انقضای خودکار",
+   "status": "done",
+   "note": "یک هشدار audit برای هر خط (expiry_notified_at)؛ خطوط گذشته expired می‌شوند"
+  },
+  {
+   "task": "Adapter واقعی eSIM",
+   "status": "todo",
+   "note": "منتظر مستندات رسمی و کلید Sandbox"
+  },
+  {
+   "task": "تست‌ها و OpenAPI",
+   "status": "done",
+   "note": "۱۲ تست جدید + مسیرهای Swagger"
+  }
+ ],
+ "modules": [
+  [
+   "backend/internal/operators",
+   "CRUD اپراتورها و نرمال‌سازی MCC/MNC و کشور"
+  ],
+  [
+   "backend/internal/lines/domain.go",
+   "Interface ESimProvider، ProfileInfo، خطاهای استاندارد، Registry"
+  ],
+  [
+   "backend/internal/lines/service.go",
+   "ساخت/ویرایش/فهرست خطوط، اختصاص کاربر و پورت"
+  ],
+  [
+   "backend/internal/lines/esim.go",
+   "SyncProfile، عملیات idempotent، SyncAll، RunSync، CheckExpiry"
+  ],
+  [
+   "backend/internal/lines/handler.go",
+   "Endpointهای HTTP خطوط و پروفایل‌ها"
+  ],
+  [
+   "backend/internal/lines/adapter/esim/mock.go",
+   "Mock تأمین‌کننده eSIM"
+  ],
+  [
+   "backend/db/migrations/00005_lines_esim.sql",
+   "جداول و دسترسی‌های lines:read/write"
+  ],
+  [
+   "backend/db/queries/{operators,lines,esim}.sql",
+   "کوئری‌های sqlc"
+  ]
+ ],
+ "endpoints": [
+  [
+   "GET, POST",
+   "/api/v1/operators",
+   "فهرست و ایجاد اپراتور"
+  ],
+  [
+   "GET, PATCH",
+   "/api/v1/operators/{id}",
+   "مشاهده و ویرایش اپراتور"
+  ],
+  [
+   "GET, POST",
+   "/api/v1/lines",
+   "فهرست (وضعیت/نوع/اپراتور/کاربر/جستجو/expiring_days) و ایجاد خط"
+  ],
+  [
+   "GET, PATCH",
+   "/api/v1/lines/{id}",
+   "مشاهده و ویرایش (کاربر، پورت، تاریخ‌ها، وضعیت)"
+  ],
+  [
+   "POST",
+   "/api/v1/lines/{id}/sync",
+   "همگام‌سازی پروفایل eSIM خط (Idempotency-Key)"
+  ],
+  [
+   "GET",
+   "/api/v1/esim/profiles",
+   "فهرست پروفایل‌ها"
+  ],
+  [
+   "GET",
+   "/api/v1/esim/profiles/{id}",
+   "مشاهده پروفایل"
+  ],
+  [
+   "POST",
+   "/api/v1/esim/profiles/{id}/sync",
+   "همگام‌سازی با تأمین‌کننده"
+  ]
+ ],
+ "db": [
+  [
+   "00005_lines_esim",
+   "operators, sim_lines, esim_profiles; FK device_ports.line_id",
+   "یکتایی جزئی msisdn/iccid؛ یک خط فقط روی یک پورت؛ دسترسی‌های lines:read (همه) و lines:write (admin/operator)"
+  ]
+ ],
+ "tests": {
+  "total": 77,
+  "passed": 77,
+  "failed": 0,
+  "skipped": 0,
+  "coverage_total": 86.5,
+  "coverage": [
+   [
+    "internal/lines",
+    87.2
+   ],
+   [
+    "internal/lines/adapter/esim (Mock)",
+    96.0
+   ],
+   [
+    "internal/operators",
+    75.6
+   ],
+   [
+    "internal/app",
+    93.2
+   ],
+   [
+    "internal/devices",
+    85.7
+   ],
+   [
+    "internal/operations",
+    81.5
+   ],
+   [
+    "internal/platform/db",
+    76.5
+   ]
+  ],
+  "note": "۱۲ تست جدید: سرویس خطوط (اعتبارسنجی، یکتایی، tri-state، پورت، sync، انقضا)، API (اپراتور، خط، پروفایل، RBAC، audit)، تنظیمات و migration. همه با -race روی PostgreSQL 16 واقعی."
+ },
+ "run": [
+  {
+   "title": "اجرای تست‌ها",
+   "cmd": "make test-race"
+  },
+  {
+   "title": "تنظیمات جدید در .env",
+   "cmd": "ESIM_SYNC_INTERVAL=15m\nLINE_EXPIRY_WARN_DAYS=7"
+  }
+ ],
+ "decisions": [
+  [
+   "Adapter eSIM نوشته نشد",
+   "قانون «بدون فرض»: بدون مستندات، پروتکل حدسی است."
+  ],
+  [
+   "msisdn/iccid/type تغییرناپذیرند",
+   "هویت خط ثابت می‌ماند؛ برای تغییر باید خط جدید ساخته شود."
+  ],
+  [
+   "هشدار انقضا فقط یک‌بار",
+   "با expiry_notified_at؛ با تغییر تاریخ انقضا دوباره فعال می‌شود."
+  ],
+  [
+   "خط terminated هیچ‌وقت توسط sync بازنویسی نمی‌شود",
+   "جلوگیری از احیای ناخواسته خط بسته‌شده."
+  ],
+  [
+   "خطای تأمین‌کننده در operation ثبت می‌شود",
+   "HTTP 200 با operation.status=failed، مثل مرحله ۲."
+  ],
+  [
+   "ارجاع پورت tri-state",
+   "نبود=بدون تغییر، null=آزادسازی، مقدار=اختصاص."
+  ]
+ ],
+ "risks": [
+  [
+   "Adapter eSIM واقعی وجود ندارد",
+   "تا رسیدن مستندات فقط Mock؛ در production ثبت mock غیرفعال است."
+  ],
+  [
+   "GoIP Adapter واقعی هنوز وجود ندارد",
+   "همچنان منتظر مستندات (مرحله ۲)."
+  ],
+  [
+   "نگاشت وضعیت‌های eSIM حدسی است",
+   "state→status ممکن است پس از دیدن API تغییر کند."
+  ],
+  [
+   "قفل sync درون‌حافظه است",
+   "برای چند نمونه API باید توزیع‌شده شود."
+  ]
+ ],
+ "client_needs": [
+  "مستندات رسمی GoIP در docs/vendor/goip/ (از مرحله ۲).",
+  "نام تأمین‌کننده eSIM، مستندات API و کلید Sandbox در docs/vendor/esim/.",
+  "برای مرحله ۴: دامنه Google Workspace، فایل JSON سرویس‌اکانت (خارج از repo) و ایمیل Super Admin برای Impersonation.",
+  "تأیید صریح: «شروع مرحله ۴»."
+ ],
+ "next_plan": [
+  "Interface WorkspaceClient + Mock",
+  "Migration: email_accounts و ارتباط با کاربر",
+  "ساخت/تعلیق/حذف حساب با عملیات idempotent",
+  "Adapter واقعی Admin SDK پس از دریافت اطلاعات Workspace"
+ ]
+}

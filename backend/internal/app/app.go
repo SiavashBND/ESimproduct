@@ -15,7 +15,9 @@ import (
 	"github.com/siavashbnd/esimproduct/backend/internal/auth"
 	"github.com/siavashbnd/esimproduct/backend/internal/devices"
 	"github.com/siavashbnd/esimproduct/backend/internal/docs"
+	"github.com/siavashbnd/esimproduct/backend/internal/lines"
 	"github.com/siavashbnd/esimproduct/backend/internal/operations"
+	"github.com/siavashbnd/esimproduct/backend/internal/operators"
 	"github.com/siavashbnd/esimproduct/backend/internal/organizations"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/config"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/crypto"
@@ -27,14 +29,15 @@ import (
 
 // Deps are the long-lived dependencies the HTTP layer needs.
 type Deps struct {
-	Cfg      *config.Config
-	Log      *slog.Logger
-	Pool     *pgxpool.Pool
-	Hasher   *auth.Hasher
-	Limiter  *middleware.Limiter
-	ReqLog   middleware.RequestSink // may be nil
-	Cipher   *crypto.Cipher
-	Adapters devices.Registry // device adapters by key
+	Cfg           *config.Config
+	Log           *slog.Logger
+	Pool          *pgxpool.Pool
+	Hasher        *auth.Hasher
+	Limiter       *middleware.Limiter
+	ReqLog        middleware.RequestSink // may be nil
+	Cipher        *crypto.Cipher
+	Adapters      devices.Registry       // device adapters by key
+	ESimProviders lines.ProviderRegistry // eSIM providers by key
 }
 
 // Services exposes constructed services (used by main for bootstrapping).
@@ -42,6 +45,7 @@ type Services struct {
 	Users   *users.Service
 	Auth    *auth.Service
 	Devices *devices.Service
+	Lines   *lines.Service
 }
 
 // New builds the HTTP handler and the services behind it.
@@ -55,6 +59,9 @@ func New(d Deps) (http.Handler, *Services, error) {
 	userSvc := users.NewService(d.Pool, d.Hasher, rec)
 	devSvc := devices.NewService(d.Pool, d.Cipher, d.Adapters, rec, operations.NewStore(d.Pool),
 		devices.Options{OfflineThreshold: d.Cfg.DeviceOfflineAfter, CallTimeout: d.Cfg.DeviceCallTimeout}, d.Log)
+
+	lineSvc := lines.NewService(d.Pool, d.ESimProviders, rec, operations.NewStore(d.Pool),
+		lines.Options{SyncTimeout: d.Cfg.DeviceCallTimeout, WarnDays: d.Cfg.LineExpiryWarnDays}, d.Log)
 
 	root := chi.NewRouter()
 	root.Use(
@@ -104,9 +111,11 @@ func New(d Deps) (http.Handler, *Services, error) {
 			apiclients.NewHandler(d.Pool, rec).Routes(r, req("api_clients:read"), req("api_clients:write"))
 			organizations.NewHandler(d.Pool, rec).Routes(r, req("organizations:read"), req("organizations:write"))
 			devices.NewHandler(devSvc).Routes(r, req("devices:read"), req("devices:write"))
+			operators.NewHandler(d.Pool, rec).Routes(r, req("lines:read"), req("lines:write"))
+			lines.NewHandler(lineSvc).Routes(r, req("lines:read"), req("lines:write"))
 			audit.NewHandler(d.Pool).Routes(r, req("logs:read"))
 			operations.NewHandler(d.Pool).Routes(r, req("operations:read"))
 		})
 	})
-	return root, &Services{Users: userSvc, Auth: authSvc, Devices: devSvc}, nil
+	return root, &Services{Users: userSvc, Auth: authSvc, Devices: devSvc, Lines: lineSvc}, nil
 }

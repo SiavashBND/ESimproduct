@@ -38,6 +38,8 @@ type Config struct {
 	DevicePollInterval time.Duration // 0 disables the background poller
 	DeviceOfflineAfter int           // consecutive failed syncs before a device is offline
 	DeviceCallTimeout  time.Duration
+	ESimSyncInterval   time.Duration // 0 disables scheduled eSIM profile sync
+	LineExpiryWarnDays int
 	EnableMockAdapter  bool // register the in-memory GoIP mock (never in production)
 }
 
@@ -112,6 +114,13 @@ func load(get func(string) string) (*Config, error) {
 		c.DevicePollInterval = 0
 	} else if v != "" {
 		c.DevicePollInterval = dur("DEVICE_POLL_INTERVAL", 60*time.Second)
+	}
+	c.LineExpiryWarnDays = num("LINE_EXPIRY_WARN_DAYS", 7)
+	c.ESimSyncInterval = 15 * time.Minute
+	if v := strings.TrimSpace(get("ESIM_SYNC_INTERVAL")); v == "0" {
+		c.ESimSyncInterval = 0
+	} else if v != "" {
+		c.ESimSyncInterval = dur("ESIM_SYNC_INTERVAL", 15*time.Minute)
 	}
 	c.CookieSecure = boolean("COOKIE_SECURE", c.Env == "production")
 	c.EnableMockAdapter = boolean("ENABLE_MOCK_ADAPTER", c.Env != "production")

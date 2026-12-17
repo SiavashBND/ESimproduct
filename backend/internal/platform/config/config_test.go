@@ -85,3 +85,22 @@ func TestDeviceSettings(t *testing.T) {
 	_, err = load(env(m))
 	require.ErrorContains(t, err, "DEVICE_POLL_INTERVAL")
 }
+
+func TestLineAndESimSettings(t *testing.T) {
+	c, err := load(env(valid()))
+	require.NoError(t, err)
+	require.Equal(t, 15*time.Minute, c.ESimSyncInterval)
+	require.Equal(t, 7, c.LineExpiryWarnDays)
+
+	m := valid()
+	m["ESIM_SYNC_INTERVAL"], m["LINE_EXPIRY_WARN_DAYS"] = "0", "30"
+	c, err = load(env(m))
+	require.NoError(t, err)
+	require.Zero(t, c.ESimSyncInterval)
+	require.Equal(t, 30, c.LineExpiryWarnDays)
+
+	m["ESIM_SYNC_INTERVAL"], m["LINE_EXPIRY_WARN_DAYS"] = "later", "0"
+	_, err = load(env(m))
+	require.ErrorContains(t, err, "ESIM_SYNC_INTERVAL")
+	require.ErrorContains(t, err, "LINE_EXPIRY_WARN_DAYS")
+}

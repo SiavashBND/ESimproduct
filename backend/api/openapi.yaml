@@ -18,6 +18,9 @@ tags:
   - { name: API Clients }
   - { name: Organizations }
   - { name: Devices }
+  - { name: Operators }
+  - { name: Lines }
+  - { name: eSIM }
   - { name: Operations }
   - { name: Logs }
   - { name: System }
@@ -303,6 +306,114 @@ paths:
                   replayed: { type: boolean }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /operators:
+    get:
+      tags: [Operators]
+      summary: List mobile operators (lines:read)
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+        - { name: q, in: query, schema: { type: string } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OperatorPage" } } } } }
+    post:
+      tags: [Operators]
+      summary: Create an operator (lines:write)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateOperator" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Operator" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /operators/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Operators]
+      summary: Get an operator (lines:read)
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Operator" } } } }, "404": { $ref: "#/components/responses/Error" } }
+    patch:
+      tags: [Operators]
+      summary: Update an operator (lines:write)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateOperator" } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Operator" } } } }, "404": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" }, "422": { $ref: "#/components/responses/Error" } }
+  /lines:
+    get:
+      tags: [Lines]
+      summary: List SIM / eSIM lines (lines:read)
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+        - { name: q, in: query, schema: { type: string }, description: Search MSISDN or ICCID }
+        - { name: status, in: query, schema: { type: string, enum: [inactive, active, suspended, expired, terminated] } }
+        - { name: type, in: query, schema: { type: string, enum: [physical, esim] } }
+        - { name: operator_id, in: query, schema: { type: string, format: uuid } }
+        - { name: assigned_user_id, in: query, schema: { type: string, format: uuid } }
+        - { name: expiring_days, in: query, schema: { type: integer, minimum: 1 }, description: Only lines expiring within N days }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/LinePage" } } } }, "422": { $ref: "#/components/responses/Error" } }
+    post:
+      tags: [Lines]
+      summary: Create a line (lines:write)
+      description: MSISDN is normalised to `+digits`; ICCID is 18-22 digits. An `esim` line needs `provider` and `provider_ref` and gets an eSIM profile; a `physical` line must not have them.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateLine" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Line" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /lines/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Lines]
+      summary: Get a line (lines:read)
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Line" } } } }, "404": { $ref: "#/components/responses/Error" } }
+    patch:
+      tags: [Lines]
+      summary: Update a line (lines:write)
+      description: |
+        msisdn, iccid and type are immutable. For nullable fields an absent key means "leave unchanged"
+        and an explicit `null` means "clear". Setting `port` assigns the line to a GoIP port (the device
+        must have been synced); an occupied port returns 409 `PORT_OCCUPIED`.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/UpdateLine" } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Line" } } } }, "404": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" }, "422": { $ref: "#/components/responses/Error" } }
+  /lines/{id}/sync:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [Lines]
+      summary: Sync the line's eSIM profile with the provider (lines:write)
+      description: Same semantics as /esim/profiles/{id}/sync. A physical line returns 422 `LINE_NOT_ESIM`.
+      parameters:
+        - { name: Idempotency-Key, in: header, schema: { type: string, maxLength: 128 } }
+      responses: { "200": { description: Operation finished (or replayed), content: { application/json: { schema: { type: object, properties: { operation: { $ref: "#/components/schemas/Operation" }, replayed: { type: boolean } } } } } }, "404": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" }, "422": { $ref: "#/components/responses/Error" } }
+  /esim/profiles:
+    get:
+      tags: [eSIM]
+      summary: List eSIM profiles (lines:read)
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+        - { name: state, in: query, schema: { type: string, enum: [unknown, available, active, suspended, expired] } }
+        - { name: provider, in: query, schema: { type: string } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/EsimProfilePage" } } } }, "422": { $ref: "#/components/responses/Error" } }
+  /esim/profiles/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [eSIM]
+      summary: Get an eSIM profile (lines:read)
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/EsimProfile" } } } }, "404": { $ref: "#/components/responses/Error" } }
+  /esim/profiles/{id}/sync:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [eSIM]
+      summary: Fetch the profile from the provider and update state/usage/line status (lines:write)
+      description: Runs as an operation (kind `esim.sync`); idempotent per `Idempotency-Key`. HTTP 200 even when the provider fails - inspect `operation.status` / `operation.error`. Only a Mock provider exists until official provider docs are supplied.
+      parameters:
+        - { name: Idempotency-Key, in: header, schema: { type: string, maxLength: 128 } }
+      responses: { "200": { description: Operation finished (or replayed), content: { application/json: { schema: { type: object, properties: { operation: { $ref: "#/components/schemas/Operation" }, replayed: { type: boolean } } } } } }, "404": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" } }
   /operations:
     get:
       tags: [Operations]
@@ -576,3 +687,91 @@ components:
       allOf:
         - { $ref: "#/components/schemas/PageMeta" }
         - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RequestLog" } } } }
+    Operator:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        country: { type: string, example: IR }
+        mcc_mnc: { type: string, example: "43211" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CreateOperator:
+      type: object
+      properties:
+        name: { type: string }
+        country: { type: string, description: ISO 3166-1 alpha-2 }
+        mcc_mnc: { type: string, description: 5-6 digits (separators are stripped) }
+    OperatorPage:
+      allOf:
+        - { $ref: "#/components/schemas/PageMeta" }
+        - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Operator" } } } }
+    PortRef:
+      type: object
+      properties:
+        device_id: { type: string, format: uuid }
+        port_no: { type: integer }
+    Line:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        msisdn: { type: [string, "null"], example: "+989121112233" }
+        iccid: { type: [string, "null"] }
+        type: { type: string, enum: [physical, esim] }
+        operator_id: { type: [string, "null"], format: uuid }
+        operator_name: { type: [string, "null"] }
+        status: { type: string, enum: [inactive, active, suspended, expired, terminated] }
+        activated_at: { type: [string, "null"], format: date-time }
+        expires_at: { type: [string, "null"], format: date-time }
+        days_to_expiry: { type: [integer, "null"] }
+        assigned_user_id: { type: [string, "null"], format: uuid }
+        port: { oneOf: [{ $ref: "#/components/schemas/PortRef" }, { type: "null" }] }
+        esim_profile_id: { type: string, format: uuid, description: Only for esim lines (single GET) }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CreateLine:
+      type: object
+      required: [type]
+      description: At least one of msisdn / iccid is required.
+      properties:
+        msisdn: { type: string }
+        iccid: { type: string }
+        type: { type: string, enum: [physical, esim] }
+        operator_id: { type: string, format: uuid }
+        status: { type: string, enum: [inactive, active, suspended, expired, terminated] }
+        activated_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        assigned_user_id: { type: string, format: uuid }
+        provider: { type: string, description: Required for esim }
+        provider_ref: { type: string, description: Required for esim }
+    UpdateLine:
+      type: object
+      properties:
+        status: { type: string, enum: [inactive, active, suspended, expired, terminated] }
+        operator_id: { type: [string, "null"], format: uuid }
+        assigned_user_id: { type: [string, "null"], format: uuid }
+        activated_at: { type: [string, "null"], format: date-time }
+        expires_at: { type: [string, "null"], format: date-time }
+        port: { oneOf: [{ $ref: "#/components/schemas/PortRef" }, { type: "null" }] }
+    LinePage:
+      allOf:
+        - { $ref: "#/components/schemas/PageMeta" }
+        - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Line" } } } }
+    EsimProfile:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        line_id: { type: string, format: uuid }
+        line_msisdn: { type: [string, "null"] }
+        line_iccid: { type: [string, "null"] }
+        provider: { type: string }
+        provider_ref: { type: string }
+        state: { type: string, enum: [unknown, available, active, suspended, expired] }
+        usage: { type: [object, "null"], properties: { used_bytes: { type: integer, format: int64 }, limit_bytes: { type: integer, format: int64 } } }
+        last_error: { type: string }
+        synced_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+    EsimProfilePage:
+      allOf:
+        - { $ref: "#/components/schemas/PageMeta" }
+        - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/EsimProfile" } } } }

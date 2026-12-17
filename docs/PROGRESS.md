@@ -1,20 +1,20 @@
 # پیشرفت پروژه
-مرحله فعلی: ۲ — اتصال GoIP
-وضعیت: تمام‌شده با Mock، منتظر تأیید (Adapter واقعی منتظر مستندات)
+مرحله فعلی: ۳ — مدیریت SIM / eSIM
+وضعیت: تمام‌شده با Mock، منتظر تأیید (Adapter واقعی eSIM منتظر مستندات)
 
 ## مراحل
 | مرحله | وضعیت | تاریخ اتمام | گزارش |
 |---|---|---|---|
 | ۱ هسته اصلی | ✅ | 2026-12-15 | reports/phase-01-report.pdf |
 | ۲ اتصال GoIP | ⚠️ Interface/Mock/زیرساخت کامل؛ Adapter واقعی منتظر مستندات | 2026-12-16 | reports/phase-02-report.pdf |
-| ۳ مدیریت SIM / eSIM | ⏳ | | |
+| ۳ مدیریت SIM / eSIM | ⚠️ اپراتور/خط/پورت/Sync/انقضا کامل با Mock؛ Adapter واقعی eSIM منتظر مستندات | 2026-12-17 | reports/phase-03-report.pdf |
 | ۴ اتصال ایمیل (Google Workspace) | ⏳ | | |
 | ۵ پنل مدیریت | ⏳ | | |
 | ۶ تست و آماده‌سازی استقرار | ⏳ | | |
 
 ## سؤالات باز
 - (مرحله ۲، **مسدودکننده Adapter واقعی**) مدل دقیق GoIP، نسخه Firmware، روش ارتباط رسمی (HTTP/SMPP/…) و مستندات API چیست؟ دسترسی شبکه خصوصی به یک دستگاه تست ممکن است؟
-- (مرحله ۳) تأمین‌کننده eSIM کیست؟ مستندات API و کلید Sandbox در دسترس است؟
+- (مرحله ۳، **مسدودکننده Adapter واقعی**) تأمین‌کننده eSIM کیست؟ مستندات API و کلید Sandbox در دسترس است؟
 - (مرحله ۴) دامنه Workspace، سرویس‌اکانت و ایمیل Super Admin برای Impersonation؟
 - Docker daemon در محیط توسعه این مرحله در دسترس نبود: `make up` و Dockerfile فقط از نظر پیکربندی (`docker compose config`) بررسی شد؛ اجرای واقعی کانتینرها باید روی سیستم کارفرما/سرور تأیید شود.
 
@@ -35,3 +35,7 @@
 - Offline شدن: ۳ شکست متوالی (`DEVICE_OFFLINE_THRESHOLD`)؛ خطای رمز هرگز offline نمی‌کند؛ یک رویداد در هر دوره قطعی.
 - قفل sync هر دستگاه درون‌حافظه است (بدهی فنی برای چند نمونه، مانند rate limit).
 - چرخش MASTER_KEY پیاده نشده (بدهی فنی).
+- (مرحله ۳) msisdn/iccid/type خط تغییرناپذیرند؛ ارجاع‌های nullable در PATCH سه‌حالته‌اند (نبود=بدون تغییر، null=پاک‌کردن، مقدار=تنظیم).
+- (مرحله ۳) هشدار انقضا یک‌بار برای هر خط با `expiry_notified_at` (audit `line.expiry_warning`)؛ خطوط active گذشته به expired می‌روند (`line.expired`، actor سیستم).
+- (مرحله ۳) Sync eSIM: وضعیت پروفایل به وضعیت خط نگاشت می‌شود (active/suspended/expired)؛ خط terminated هرگز بازنویسی نمی‌شود؛ خطای تأمین‌کننده در `esim_profiles.last_error` و operation ثبت می‌شود. نگاشت‌ها طراحی داخلی‌اند و پس از دیدن مستندات ممکن است تغییر کنند.
+- (مرحله ۳) `device_ports.line_id` به `sim_lines` وصل شد (ON DELETE SET NULL) و یک خط فقط روی یک پورت می‌نشیند (`PORT_OCCUPIED`).

@@ -25,7 +25,7 @@ func TestMigrationsRoundTrip(t *testing.T) {
 		return n
 	}
 	full := count()
-	for i := 0; i < 4; i++ { // down all four migrations
+	for i := 0; i < 5; i++ { // down all five migrations
 		require.NoError(t, db.MigrateDown(ctx, u.String()))
 	}
 	require.Less(t, count(), full)
@@ -35,5 +35,7 @@ func TestMigrationsRoundTrip(t *testing.T) {
 
 	var perms int
 	require.NoError(t, pool.QueryRow(ctx, "select count(*) from permissions where code like 'devices:%'").Scan(&perms))
+	require.Equal(t, 2, perms)
+	require.NoError(t, pool.QueryRow(ctx, "select count(*) from permissions where code like 'lines:%'").Scan(&perms))
 	require.Equal(t, 2, perms)
 }

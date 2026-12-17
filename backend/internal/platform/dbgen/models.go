@@ -89,6 +89,18 @@ type DevicePort struct {
 	UpdatedAt time.Time   `json:"updated_at"`
 }
 
+type EsimProfile struct {
+	ID          uuid.UUID  `json:"id"`
+	LineID      uuid.UUID  `json:"line_id"`
+	Provider    string     `json:"provider"`
+	ProviderRef string     `json:"provider_ref"`
+	State       string     `json:"state"`
+	Usage       []byte     `json:"usage"`
+	LastError   string     `json:"last_error"`
+	SyncedAt    *time.Time `json:"synced_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
 type Operation struct {
 	ID             uuid.UUID   `json:"id"`
 	Kind           string      `json:"kind"`
@@ -100,6 +112,15 @@ type Operation struct {
 	Error          pgtype.Text `json:"error"`
 	CreatedAt      time.Time   `json:"created_at"`
 	FinishedAt     *time.Time  `json:"finished_at"`
+}
+
+type Operator struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	Country   string    `json:"country"`
+	MccMnc    string    `json:"mcc_mnc"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type Organization struct {
@@ -144,6 +165,21 @@ type Session struct {
 	CreatedAt        time.Time  `json:"created_at"`
 	ExpiresAt        time.Time  `json:"expires_at"`
 	RevokedAt        *time.Time `json:"revoked_at"`
+}
+
+type SimLine struct {
+	ID               uuid.UUID   `json:"id"`
+	Msisdn           pgtype.Text `json:"msisdn"`
+	Iccid            pgtype.Text `json:"iccid"`
+	Type             string      `json:"type"`
+	OperatorID       *uuid.UUID  `json:"operator_id"`
+	Status           string      `json:"status"`
+	ActivatedAt      *time.Time  `json:"activated_at"`
+	ExpiresAt        *time.Time  `json:"expires_at"`
+	AssignedUserID   *uuid.UUID  `json:"assigned_user_id"`
+	ExpiryNotifiedAt *time.Time  `json:"expiry_notified_at"`
+	CreatedAt        time.Time   `json:"created_at"`
+	UpdatedAt        time.Time   `json:"updated_at"`
 }
 
 type User struct {
