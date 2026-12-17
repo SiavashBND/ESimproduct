@@ -17,6 +17,8 @@ import (
 	"github.com/siavashbnd/esimproduct/backend/internal/auth"
 	"github.com/siavashbnd/esimproduct/backend/internal/devices"
 	"github.com/siavashbnd/esimproduct/backend/internal/devices/adapter/goip"
+	"github.com/siavashbnd/esimproduct/backend/internal/email"
+	emailgoogle "github.com/siavashbnd/esimproduct/backend/internal/email/adapter/google"
 	"github.com/siavashbnd/esimproduct/backend/internal/lines"
 	"github.com/siavashbnd/esimproduct/backend/internal/lines/adapter/esim"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/config"
@@ -93,7 +95,19 @@ func run() error {
 		providers["mock"] = esim.NewMock()
 	}
 
-	handler, svcs, err := app.New(app.Deps{Cipher: cipher, Adapters: adapters, ESimProviders: providers,
+	// Same for mail: the Google Workspace adapter waits for the official API reference and credentials (docs/google-setup.md).
+	mail := email.ProviderRegistry{}
+	if cfg.EnableMockAdapter {
+		mail["mock"] = emailgoogle.NewMock()
+	}
+	if cfg.EmailProvider == "" {
+		cfg.EmailProvider = "google_workspace"
+		if cfg.EnableMockAdapter {
+			cfg.EmailProvider = "mock"
+		}
+	}
+
+	handler, svcs, err := app.New(app.Deps{Cipher: cipher, Adapters: adapters, ESimProviders: providers, MailProviders: mail,
 		Cfg: cfg, Log: log, Pool: pool, Hasher: auth.NewHasher(auth.DefaultHashParams),
 		Limiter: middleware.NewLimiter(ctx), ReqLog: reqLog,
 	})
@@ -114,6 +128,7 @@ func run() error {
 	go svcs.Devices.RunPoller(ctx, cfg.DevicePollInterval)
 	go svcs.Lines.RunSync(ctx, cfg.ESimSyncInterval)
 	go svcs.Lines.RunMaintenance(ctx, time.Hour)
+	go svcs.Email.RunSync(ctx, cfg.EmailSyncInterval)
 
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr, Handler: handler,

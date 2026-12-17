@@ -1,6 +1,6 @@
 # پیشرفت پروژه
-مرحله فعلی: ۳ — مدیریت SIM / eSIM
-وضعیت: تمام‌شده با Mock، منتظر تأیید (Adapter واقعی eSIM منتظر مستندات)
+مرحله فعلی: ۴ — اتصال ایمیل (Google Workspace)
+وضعیت: تمام‌شده با Mock، منتظر تأیید (Adapter واقعی گوگل منتظر credential)
 
 ## مراحل
 | مرحله | وضعیت | تاریخ اتمام | گزارش |
@@ -8,14 +8,14 @@
 | ۱ هسته اصلی | ✅ | 2026-12-15 | reports/phase-01-report.pdf |
 | ۲ اتصال GoIP | ⚠️ Interface/Mock/زیرساخت کامل؛ Adapter واقعی منتظر مستندات | 2026-12-16 | reports/phase-02-report.pdf |
 | ۳ مدیریت SIM / eSIM | ⚠️ اپراتور/خط/پورت/Sync/انقضا کامل با Mock؛ Adapter واقعی eSIM منتظر مستندات | 2026-12-17 | reports/phase-03-report.pdf |
-| ۴ اتصال ایمیل (Google Workspace) | ⏳ | | |
+| ۴ اتصال ایمیل (Google Workspace) | ⚠️ حساب‌ها/تعلیق/Sync/Retry کامل با Mock؛ Adapter واقعی منتظر credential | 2026-12-17 | reports/phase-04-report.pdf |
 | ۵ پنل مدیریت | ⏳ | | |
 | ۶ تست و آماده‌سازی استقرار | ⏳ | | |
 
 ## سؤالات باز
 - (مرحله ۲، **مسدودکننده Adapter واقعی**) مدل دقیق GoIP، نسخه Firmware، روش ارتباط رسمی (HTTP/SMPP/…) و مستندات API چیست؟ دسترسی شبکه خصوصی به یک دستگاه تست ممکن است؟
 - (مرحله ۳، **مسدودکننده Adapter واقعی**) تأمین‌کننده eSIM کیست؟ مستندات API و کلید Sandbox در دسترس است؟
-- (مرحله ۴) دامنه Workspace، سرویس‌اکانت و ایمیل Super Admin برای Impersonation؟
+- (مرحله ۴، **مسدودکننده Adapter واقعی**) دامنه Workspace، سرویس‌اکانت و ایمیل Super Admin برای Impersonation؟
 - Docker daemon در محیط توسعه این مرحله در دسترس نبود: `make up` و Dockerfile فقط از نظر پیکربندی (`docker compose config`) بررسی شد؛ اجرای واقعی کانتینرها باید روی سیستم کارفرما/سرور تأیید شود.
 
 ## تصمیم‌های فنی
@@ -39,3 +39,6 @@
 - (مرحله ۳) هشدار انقضا یک‌بار برای هر خط با `expiry_notified_at` (audit `line.expiry_warning`)؛ خطوط active گذشته به expired می‌روند (`line.expired`، actor سیستم).
 - (مرحله ۳) Sync eSIM: وضعیت پروفایل به وضعیت خط نگاشت می‌شود (active/suspended/expired)؛ خط terminated هرگز بازنویسی نمی‌شود؛ خطای تأمین‌کننده در `esim_profiles.last_error` و operation ثبت می‌شود. نگاشت‌ها طراحی داخلی‌اند و پس از دیدن مستندات ممکن است تغییر کنند.
 - (مرحله ۳) `device_ports.line_id` به `sim_lines` وصل شد (ON DELETE SET NULL) و یک خط فقط روی یک پورت می‌نشیند (`PORT_OCCUPIED`).
+- (مرحله ۴) رمز اولیه حساب ایمیل تصادفی است و فقط در پاسخ ساخت (`Cache-Control: no-store`) برمی‌گردد؛ در DB/audit/operations/لاگ ذخیره نمی‌شود.
+- (مرحله ۴) Retry با Exponential Backoff فقط برای 429/5xx (۴ تلاش)؛ شکست ساخت، رکورد محلی موقت را حذف می‌کند و Sync رکورد ناقص را adopt می‌کند.
+- (مرحله ۴) حذف حساب پیاده نشده؛ حساب حذف‌شده در گوگل پس از Sync وضعیت `missing` می‌گیرد. راهنمای راه‌اندازی: `docs/google-setup.md`.

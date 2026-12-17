@@ -15,6 +15,7 @@ import (
 	"github.com/siavashbnd/esimproduct/backend/internal/auth"
 	"github.com/siavashbnd/esimproduct/backend/internal/devices"
 	"github.com/siavashbnd/esimproduct/backend/internal/docs"
+	"github.com/siavashbnd/esimproduct/backend/internal/email"
 	"github.com/siavashbnd/esimproduct/backend/internal/lines"
 	"github.com/siavashbnd/esimproduct/backend/internal/operations"
 	"github.com/siavashbnd/esimproduct/backend/internal/operators"
@@ -38,6 +39,7 @@ type Deps struct {
 	Cipher        *crypto.Cipher
 	Adapters      devices.Registry       // device adapters by key
 	ESimProviders lines.ProviderRegistry // eSIM providers by key
+	MailProviders email.ProviderRegistry // directory providers by key
 }
 
 // Services exposes constructed services (used by main for bootstrapping).
@@ -46,6 +48,7 @@ type Services struct {
 	Auth    *auth.Service
 	Devices *devices.Service
 	Lines   *lines.Service
+	Email   *email.Service
 }
 
 // New builds the HTTP handler and the services behind it.
@@ -60,6 +63,8 @@ func New(d Deps) (http.Handler, *Services, error) {
 	devSvc := devices.NewService(d.Pool, d.Cipher, d.Adapters, rec, operations.NewStore(d.Pool),
 		devices.Options{OfflineThreshold: d.Cfg.DeviceOfflineAfter, CallTimeout: d.Cfg.DeviceCallTimeout}, d.Log)
 
+	mailSvc := email.NewService(d.Pool, d.MailProviders, rec, operations.NewStore(d.Pool), email.Options{Provider: d.Cfg.EmailProvider,
+		Domain: d.Cfg.WorkspaceDomain, CallTimeout: d.Cfg.DeviceCallTimeout}, d.Log)
 	lineSvc := lines.NewService(d.Pool, d.ESimProviders, rec, operations.NewStore(d.Pool),
 		lines.Options{SyncTimeout: d.Cfg.DeviceCallTimeout, WarnDays: d.Cfg.LineExpiryWarnDays}, d.Log)
 
@@ -113,9 +118,10 @@ func New(d Deps) (http.Handler, *Services, error) {
 			devices.NewHandler(devSvc).Routes(r, req("devices:read"), req("devices:write"))
 			operators.NewHandler(d.Pool, rec).Routes(r, req("lines:read"), req("lines:write"))
 			lines.NewHandler(lineSvc).Routes(r, req("lines:read"), req("lines:write"))
+			email.NewHandler(mailSvc).Routes(r, req("email:read"), req("email:write"))
 			audit.NewHandler(d.Pool).Routes(r, req("logs:read"))
 			operations.NewHandler(d.Pool).Routes(r, req("operations:read"))
 		})
 	})
-	return root, &Services{Users: userSvc, Auth: authSvc, Devices: devSvc, Lines: lineSvc}, nil
+	return root, &Services{Users: userSvc, Auth: authSvc, Devices: devSvc, Lines: lineSvc, Email: mailSvc}, nil
 }

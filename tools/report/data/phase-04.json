@@ -1,0 +1,245 @@
+{
+ "date": "2026-12-17",
+ "title": "اتصال ایمیل (Google Workspace)",
+ "summary": "همه بخش‌های مرحله ۴ که به credential واقعی گوگل نیاز ندارند ساخته و با Mock تست شد: مدیریت حساب‌ها، تعلیق/فعال‌سازی، Sync، عملیات idempotent، Retry با Backoff و ثبت audit. Adapter واقعی Directory API نوشته نشد (نیاز به Service Account، دامنه و ایمیل Super Admin). راهنمای کامل راه‌اندازی در docs/google-setup.md آماده است.",
+ "phases": [
+  {
+   "name": "هسته اصلی",
+   "status": "done"
+  },
+  {
+   "name": "اتصال GoIP (Adapter واقعی منتظر مستندات)",
+   "status": "partial"
+  },
+  {
+   "name": "مدیریت SIM / eSIM (Adapter واقعی منتظر مستندات)",
+   "status": "partial"
+  },
+  {
+   "name": "اتصال ایمیل Google Workspace (Adapter واقعی منتظر credential)",
+   "status": "partial"
+  },
+  {
+   "name": "توسعه پنل مدیریت",
+   "status": "todo"
+  },
+  {
+   "name": "تست و آماده‌سازی استقرار",
+   "status": "todo"
+  }
+ ],
+ "tasks": [
+  {
+   "task": "راهنمای راه‌اندازی docs/google-setup.md",
+   "status": "done",
+   "note": "Service Account، Admin SDK، Domain-wide Delegation با scope حداقلی"
+  },
+  {
+   "task": "Interface DirectoryProvider + Mock کامل",
+   "status": "done",
+   "note": "ساخت، ویرایش، تعلیق/فعال‌سازی، فهرست؛ خطای قابل برنامه‌ریزی"
+  },
+  {
+   "task": "Migration: email_accounts",
+   "status": "done",
+   "note": "migration 00006 با Down؛ دسترسی‌های email:read/write"
+  },
+  {
+   "task": "مدیریت حساب‌های سازمانی (ثبت، ویرایش، اتصال به کاربر و سازمان)",
+   "status": "done",
+   "note": "نام‌ها به گوگل ارسال می‌شود؛ آدرس تغییرناپذیر"
+  },
+  {
+   "task": "Sync دوره‌ای با گوگل",
+   "status": "done",
+   "note": "import حساب‌های جدید، به‌روزرسانی، علامت missing؛ EMAIL_SYNC_INTERVAL"
+  },
+  {
+   "task": "ثبت هر عملیات در operations و audit_logs",
+   "status": "done",
+   "note": "email.create/suspend/activate/sync + update؛ رمز هرگز ثبت نمی‌شود"
+  },
+  {
+   "task": "مدیریت خطا: Retry با Exponential Backoff برای 429/5xx",
+   "status": "done",
+   "note": "۴ تلاش (۰٫۵/۱/۲ ثانیه)؛ پیام خطای قابل فهم؛ Idempotency-Key"
+  },
+  {
+   "task": "رمز اولیه تصادفی یک‌بار‌مصرف",
+   "status": "done",
+   "note": "۲۰ نویسه؛ فقط در پاسخ ساخت؛ Cache-Control: no-store"
+  },
+  {
+   "task": "Adapter واقعی Directory API",
+   "status": "todo",
+   "note": "منتظر credential، دامنه و مستندات در docs/vendor/google"
+  },
+  {
+   "task": "تست با Mock",
+   "status": "done",
+   "note": "۱۲ تست سرویس + ۱ تست API + تنظیمات + migration"
+  }
+ ],
+ "modules": [
+  [
+   "backend/internal/email/domain.go",
+   "Interface DirectoryProvider، خطاهای استاندارد، Registry"
+  ],
+  [
+   "backend/internal/email/service.go",
+   "ساخت/ویرایش/تعلیق، Retry، Sync، رمز اولیه، عملیات idempotent"
+  ],
+  [
+   "backend/internal/email/handler.go",
+   "Endpointهای HTTP"
+  ],
+  [
+   "backend/internal/email/adapter/google/mock.go",
+   "Mock دامنه Workspace (خطای برنامه‌ریزی‌شده)"
+  ],
+  [
+   "backend/db/migrations/00006_email_accounts.sql",
+   "جدول email_accounts و دسترسی‌ها"
+  ],
+  [
+   "docs/google-setup.md",
+   "راهنمای راه‌اندازی دسترسی گوگل"
+  ]
+ ],
+ "endpoints": [
+  [
+   "GET, POST",
+   "/api/v1/email/accounts",
+   "فهرست (جستجو/وضعیت/سازمان/کاربر) و ساخت حساب"
+  ],
+  [
+   "GET, PATCH",
+   "/api/v1/email/accounts/{id}",
+   "مشاهده و ویرایش نام/پیوندها"
+  ],
+  [
+   "POST",
+   "/api/v1/email/accounts/{id}/suspend",
+   "تعلیق (Idempotency-Key)"
+  ],
+  [
+   "POST",
+   "/api/v1/email/accounts/{id}/activate",
+   "فعال‌سازی مجدد"
+  ],
+  [
+   "POST",
+   "/api/v1/email/sync",
+   "همگام‌سازی با گوگل"
+  ]
+ ],
+ "db": [
+  [
+   "00006_email_accounts",
+   "email_accounts",
+   "آدرس یکتا (غیرحساس به حروف)، (provider, provider_account_id) یکتا؛ وضعیت pending/active/suspended/missing؛ email:read (همه)، email:write (admin/operator)"
+  ]
+ ],
+ "tests": {
+  "total": 89,
+  "passed": 89,
+  "failed": 0,
+  "skipped": 0,
+  "coverage_total": 86.6,
+  "coverage": [
+   [
+    "internal/email",
+    85.5
+   ],
+   [
+    "internal/email/adapter/google (Mock)",
+    86.7
+   ],
+   [
+    "internal/lines",
+    87.2
+   ],
+   [
+    "internal/app",
+    93.2
+   ],
+   [
+    "internal/devices",
+    85.7
+   ],
+   [
+    "internal/platform/db",
+    76.5
+   ]
+  ],
+  "note": "۱۲ تست جدید: ساخت/اعتبارسنجی/تکراری، خطاهای تأمین‌کننده و Retry، idempotency، تعلیق/فعال‌سازی، ویرایش، Sync، API و RBAC، تنظیمات و migration. همه با -race روی PostgreSQL 16 واقعی."
+ },
+ "run": [
+  {
+   "title": "اجرای تست‌ها",
+   "cmd": "make test-race"
+  },
+  {
+   "title": "تنظیمات جدید در .env",
+   "cmd": "EMAIL_PROVIDER=\nWORKSPACE_DOMAIN=example.com\nEMAIL_SYNC_INTERVAL=15m"
+  }
+ ],
+ "decisions": [
+  [
+   "Adapter گوگل نوشته نشد",
+   "قانون «بدون فرض» و نبود credential؛ فقط Interface + Mock."
+  ],
+  [
+   "رمز اولیه فقط یک بار",
+   "در DB، audit، operations و لاگ ذخیره نمی‌شود؛ replay آن را برنمی‌گرداند."
+  ],
+  [
+   "حذف حساب پیاده نشد",
+   "غیرقابل‌بازگشت است؛ فقط تعلیق/فعال‌سازی (طبق سند)."
+  ],
+  [
+   "Retry فقط برای 429/5xx",
+   "خطای credential و داده نامعتبر تکرار نمی‌شود."
+  ],
+  [
+   "رکورد placeholder هنگام شکست ساخت حذف می‌شود",
+   "آدرس قابل تلاش مجدد باقی می‌ماند؛ Sync رکورد ناقص را adopt می‌کند."
+  ],
+  [
+   "وضعیت missing",
+   "حساب حذف‌شده در گوگل پاک نمی‌شود تا سابقه بماند."
+  ]
+ ],
+ "risks": [
+  [
+   "Adapter گوگل، GoIP و eSIM واقعی وجود ندارند",
+   "هر سه فقط Mock؛ در production ثبت mock غیرفعال است."
+  ],
+  [
+   "رفتار واقعی API گوگل (سهمیه، خطاها، تأخیر انتشار) دیده نشده",
+   "نگاشت خطاها حدسی است و با تست روی دامنه واقعی تنظیم می‌شود."
+  ],
+  [
+   "Sync فقط روی یک نمونه API ایمن است",
+   "قفل درون‌حافظه (بدهی فنی مشترک)."
+  ],
+  [
+   "صفحه‌بندی ListUsers گوگل",
+   "در Adapter واقعی باید کامل پیاده شود؛ Sync ناقص نباید حساب‌ها را missing کند."
+  ]
+ ],
+ "client_needs": [
+  "دامنه Workspace، فایل JSON سرویس‌اکانت (خارج از repo) و ایمیل Super Admin طبق docs/google-setup.md.",
+  "مستندات GoIP (docs/vendor/goip) و eSIM (docs/vendor/esim).",
+  "اختیاری برای مرحله ۵: لوگو و رنگ‌های برند.",
+  "تأیید صریح: «شروع مرحله ۵».",
+  "اگر مایلید مرحله‌های ۵ و ۶ بدون Adapterهای واقعی ادامه یابند، تأیید کنید."
+ ],
+ "next_plan": [
+  "راه‌اندازی Next.js + TypeScript + Tailwind با RTL و فونت Vazirmatn",
+  "ورود، مدیریت نشست و منو بر اساس دسترسی",
+  "Client تایپ‌شده از openapi.yaml",
+  "صفحات Dashboard، Users، Devices، SIM/eSIM، Email، Logs",
+  "افزودن پنل به Docker Compose"
+ ]
+}

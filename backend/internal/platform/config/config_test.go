@@ -104,3 +104,22 @@ func TestLineAndESimSettings(t *testing.T) {
 	require.ErrorContains(t, err, "ESIM_SYNC_INTERVAL")
 	require.ErrorContains(t, err, "LINE_EXPIRY_WARN_DAYS")
 }
+
+func TestEmailSettings(t *testing.T) {
+	c, err := load(env(valid()))
+	require.NoError(t, err)
+	require.Equal(t, 15*time.Minute, c.EmailSyncInterval)
+	require.Empty(t, c.EmailProvider)
+
+	m := valid()
+	m["EMAIL_SYNC_INTERVAL"], m["EMAIL_PROVIDER"], m["WORKSPACE_DOMAIN"] = "0", " mock ", " Corp.Example "
+	c, err = load(env(m))
+	require.NoError(t, err)
+	require.Zero(t, c.EmailSyncInterval)
+	require.Equal(t, "mock", c.EmailProvider)
+	require.Equal(t, "corp.example", c.WorkspaceDomain)
+
+	m["EMAIL_SYNC_INTERVAL"] = "soon"
+	_, err = load(env(m))
+	require.ErrorContains(t, err, "EMAIL_SYNC_INTERVAL")
+}

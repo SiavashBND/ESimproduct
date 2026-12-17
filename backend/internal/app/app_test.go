@@ -19,6 +19,8 @@ import (
 	"github.com/siavashbnd/esimproduct/backend/internal/auth"
 	"github.com/siavashbnd/esimproduct/backend/internal/devices"
 	"github.com/siavashbnd/esimproduct/backend/internal/devices/adapter/goip"
+	"github.com/siavashbnd/esimproduct/backend/internal/email"
+	"github.com/siavashbnd/esimproduct/backend/internal/email/adapter/google"
 	"github.com/siavashbnd/esimproduct/backend/internal/lines"
 	"github.com/siavashbnd/esimproduct/backend/internal/lines/adapter/esim"
 	"github.com/siavashbnd/esimproduct/backend/internal/platform/config"
@@ -32,6 +34,7 @@ const adminPass = "admin-pass-12345"
 type env struct {
 	mock    *goip.Mock
 	esim    *esim.Mock
+	mail    *google.Mock
 	t       *testing.T
 	h       http.Handler
 	reqLogs *audit.RequestLogWriter
@@ -55,13 +58,17 @@ func newEnv(t *testing.T, mutate ...func(*config.Config)) *env {
 	require.NoError(t, err)
 	mock := goip.NewMock()
 	esimMock := esim.NewMock()
-	h, svcs, err := app.New(app.Deps{Cipher: cipher, Adapters: devices.Registry{"mock": mock}, ESimProviders: lines.ProviderRegistry{"mock": esimMock}, Cfg: cfg, Log: log, Pool: pool,
+	mailMock := google.NewMock()
+	if cfg.EmailProvider == "" {
+		cfg.EmailProvider = "mock"
+	}
+	h, svcs, err := app.New(app.Deps{Cipher: cipher, Adapters: devices.Registry{"mock": mock}, ESimProviders: lines.ProviderRegistry{"mock": esimMock}, MailProviders: email.ProviderRegistry{"mock": mailMock}, Cfg: cfg, Log: log, Pool: pool,
 		Hasher: auth.NewHasher(auth.HashParams{MemoryKiB: 8, Time: 1, Threads: 1}), Limiter: middleware.NewLimiter(ctx), ReqLog: rl})
 	require.NoError(t, err)
 	created, err := svcs.Users.EnsureAdmin(ctx, "admin@example.com", adminPass, "Admin")
 	require.NoError(t, err)
 	require.True(t, created)
-	return &env{mock: mock, esim: esimMock, t: t, h: h, reqLogs: rl}
+	return &env{mock: mock, esim: esimMock, mail: mailMock, t: t, h: h, reqLogs: rl}
 }
 
 type resp struct {
@@ -611,4 +618,78 @@ func TestOperatorsLinesAndESimAPI(t *testing.T) {
 	for _, a := range []string{"operator.create", "line.create", "line.update", "esim.sync"} {
 		require.Contains(t, audit, a)
 	}
+}
+
+func TestEmailAPI(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) { c.WorkspaceDomain = "corp.example" })
+	admin, _ := e.login("admin@example.com", adminPass)
+	A := bearer(admin)
+
+	r := e.do("POST", "/api/v1/email/accounts", map[string]any{"first_name": "Ali", "last_name": "Rezaei", "email": "Ali@corp.example"}, A)
+	require.Equal(t, 201, r.Code, r.Body.String())
+	require.Equal(t, "no-store", r.Header().Get("Cache-Control"))
+	body := r.json()
+	pw := body["initial_password"].(string)
+	require.Len(t, pw, 20)
+	acc := body["account"].(map[string]any)
+	id := acc["id"].(string)
+	require.Equal(t, "ali@corp.example", acc["email"])
+	require.Equal(t, "active", acc["status"])
+	require.NotContains(t, e.do("GET", "/api/v1/email/accounts/"+id, nil, A).Body.String(), pw)
+
+	require.Equal(t, "EMAIL_EXISTS", e.do("POST", "/api/v1/email/accounts", map[string]any{"first_name": "A", "last_name": "B", "email": "ali@corp.example"}, A).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("POST", "/api/v1/email/accounts", map[string]any{"first_name": "A", "last_name": "B", "email": "x@other.com"}, A).errCode())
+	require.Equal(t, "BAD_REQUEST", e.do("POST", "/api/v1/email/accounts", map[string]any{"nope": 1}, A).errCode())
+
+	// provider failure: HTTP 200 with a failed operation and no password
+	e.mail.FailAlways("CreateUser", email.ErrAuth)
+	f := e.do("POST", "/api/v1/email/accounts", map[string]any{"first_name": "B", "last_name": "B", "email": "b@corp.example"}, A)
+	require.Equal(t, 200, f.Code)
+	require.Equal(t, "failed", f.json()["operation"].(map[string]any)["status"])
+	require.NotContains(t, f.json(), "initial_password")
+	e.mail.FailAlways("CreateUser", nil)
+
+	// suspend / activate with idempotency
+	hdr := map[string]string{"Authorization": "Bearer " + admin, "Idempotency-Key": "sus-1"}
+	s := e.do("POST", "/api/v1/email/accounts/"+id+"/suspend", nil, hdr)
+	require.Equal(t, 200, s.Code, s.Body.String())
+	require.Equal(t, "succeeded", s.json()["operation"].(map[string]any)["status"])
+	require.Equal(t, "suspended", e.do("GET", "/api/v1/email/accounts/"+id, nil, A).json()["status"])
+	require.Equal(t, true, e.do("POST", "/api/v1/email/accounts/"+id+"/suspend", nil, hdr).json()["replayed"])
+	require.Equal(t, 1, e.mail.Calls("SetSuspended"))
+	require.Equal(t, "succeeded", e.do("POST", "/api/v1/email/accounts/"+id+"/activate", nil, A).json()["operation"].(map[string]any)["status"])
+	require.Equal(t, "EMAIL_ACCOUNT_NOT_FOUND", e.do("POST", "/api/v1/email/accounts/6f1b6f0e-0000-4000-8000-000000000001/suspend", nil, A).errCode())
+
+	// PATCH
+	p := e.do("PATCH", "/api/v1/email/accounts/"+id, map[string]any{"first_name": "Reza"}, A)
+	require.Equal(t, 200, p.Code, p.Body.String())
+	require.Equal(t, "Reza", p.json()["first_name"])
+	require.Equal(t, "VALIDATION_ERROR", e.do("PATCH", "/api/v1/email/accounts/"+id, map[string]any{"organization_id": "6f1b6f0e-0000-4000-8000-000000000001"}, A).errCode())
+
+	// sync imports an account created in the provider console
+	e.mail.Seed("console@corp.example", "Con", "Sole", false)
+	sy := e.do("POST", "/api/v1/email/sync", nil, A)
+	require.Equal(t, 200, sy.Code, sy.Body.String())
+	require.Equal(t, "succeeded", sy.json()["operation"].(map[string]any)["status"])
+	require.EqualValues(t, 2, e.do("GET", "/api/v1/email/accounts", nil, A).json()["total"])
+	require.EqualValues(t, 1, e.do("GET", "/api/v1/email/accounts?q=console", nil, A).json()["total"])
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/email/accounts?status=x", nil, A).errCode())
+	require.Equal(t, "VALIDATION_ERROR", e.do("GET", "/api/v1/email/accounts?user_id=zzz", nil, A).errCode())
+
+	// RBAC: a viewer can read but not change anything
+	e.do("POST", "/api/v1/users", map[string]any{"full_name": "V", "email": "v@example.com", "password": "viewer-pass-123", "roles": []string{"viewer"}}, A)
+	tok, _ := e.login("v@example.com", "viewer-pass-123")
+	V := bearer(tok)
+	require.Equal(t, 200, e.do("GET", "/api/v1/email/accounts", nil, V).Code)
+	require.Equal(t, 200, e.do("GET", "/api/v1/email/accounts/"+id, nil, V).Code)
+	for _, c := range []struct{ m, p string }{{"POST", "/api/v1/email/accounts"}, {"PATCH", "/api/v1/email/accounts/" + id},
+		{"POST", "/api/v1/email/accounts/" + id + "/suspend"}, {"POST", "/api/v1/email/accounts/" + id + "/activate"}, {"POST", "/api/v1/email/sync"}} {
+		require.Equal(t, "FORBIDDEN", e.do(c.m, c.p, map[string]any{}, V).errCode(), c.m+" "+c.p)
+	}
+
+	audit := e.do("GET", "/api/v1/logs/audit?limit=100", nil, A).Body.String()
+	for _, a := range []string{"email.create", "email.create_failed", "email.suspend", "email.activate", "email.update", "email.sync"} {
+		require.Contains(t, audit, a)
+	}
+	require.NotContains(t, audit, pw)
 }

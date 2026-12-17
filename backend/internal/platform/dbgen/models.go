@@ -89,6 +89,23 @@ type DevicePort struct {
 	UpdatedAt time.Time   `json:"updated_at"`
 }
 
+type EmailAccount struct {
+	ID                uuid.UUID   `json:"id"`
+	UserID            *uuid.UUID  `json:"user_id"`
+	FirstName         string      `json:"first_name"`
+	LastName          string      `json:"last_name"`
+	Email             string      `json:"email"`
+	OrganizationID    *uuid.UUID  `json:"organization_id"`
+	Status            string      `json:"status"`
+	ServiceType       string      `json:"service_type"`
+	Provider          string      `json:"provider"`
+	ProviderAccountID pgtype.Text `json:"provider_account_id"`
+	LastError         string      `json:"last_error"`
+	SyncedAt          *time.Time  `json:"synced_at"`
+	CreatedAt         time.Time   `json:"created_at"`
+	UpdatedAt         time.Time   `json:"updated_at"`
+}
+
 type EsimProfile struct {
 	ID          uuid.UUID  `json:"id"`
 	LineID      uuid.UUID  `json:"line_id"`

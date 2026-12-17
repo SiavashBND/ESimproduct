@@ -21,6 +21,7 @@ tags:
   - { name: Operators }
   - { name: Lines }
   - { name: eSIM }
+  - { name: Email }
   - { name: Operations }
   - { name: Logs }
   - { name: System }
@@ -414,6 +415,87 @@ paths:
       parameters:
         - { name: Idempotency-Key, in: header, schema: { type: string, maxLength: 128 } }
       responses: { "200": { description: Operation finished (or replayed), content: { application/json: { schema: { type: object, properties: { operation: { $ref: "#/components/schemas/Operation" }, replayed: { type: boolean } } } } } }, "404": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" } }
+  /email/accounts:
+    get:
+      tags: [Email]
+      summary: List email accounts (email:read)
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+        - { name: q, in: query, schema: { type: string }, description: Search address or name }
+        - { name: status, in: query, schema: { type: string, enum: [pending, active, suspended, missing] } }
+        - { name: organization_id, in: query, schema: { type: string, format: uuid } }
+        - { name: user_id, in: query, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/EmailAccountPage" } } } }, "422": { $ref: "#/components/responses/Error" } }
+    post:
+      tags: [Email]
+      summary: Create an account at the provider and locally (email:write)
+      description: |
+        Runs as operation `email.create`. On success returns **201** with the account and a one-time
+        `initial_password` (never stored or logged; the user must change it at first login). With an
+        `Idempotency-Key`, a repeat returns the stored operation without the password. A provider failure
+        (rate limit, outage, credentials) returns **200** with `operation.status = failed`; 429/5xx are
+        retried with exponential backoff first. A taken address returns 409 `EMAIL_EXISTS`.
+      parameters:
+        - { name: Idempotency-Key, in: header, schema: { type: string, maxLength: 128 } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateEmailAccount" } } }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  operation: { $ref: "#/components/schemas/Operation" }
+                  replayed: { type: boolean }
+                  account: { $ref: "#/components/schemas/EmailAccount" }
+                  initial_password: { type: string }
+        "200": { description: Operation finished (or replayed), content: { application/json: { schema: { type: object, properties: { operation: { $ref: "#/components/schemas/Operation" }, replayed: { type: boolean } } } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /email/accounts/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Email]
+      summary: Get an email account (email:read)
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/EmailAccount" } } } }, "404": { $ref: "#/components/responses/Error" } }
+    patch:
+      tags: [Email]
+      summary: Edit names (pushed to the provider) and user/organization links (email:write)
+      description: "The address is immutable. For user_id / organization_id an absent key means unchanged and null clears the link."
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/UpdateEmailAccount" } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/EmailAccount" } } } }, "404": { $ref: "#/components/responses/Error" }, "422": { $ref: "#/components/responses/Error" }, "429": { $ref: "#/components/responses/Error" }, "502": { $ref: "#/components/responses/Error" }, "503": { $ref: "#/components/responses/Error" } }
+  /email/accounts/{id}/suspend:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [Email]
+      summary: Suspend the account (email:write)
+      description: Operation `email.suspend`; already-suspended accounts succeed without calling the provider. 200 even when the provider fails - inspect `operation`.
+      parameters:
+        - { name: Idempotency-Key, in: header, schema: { type: string, maxLength: 128 } }
+      responses: { "200": { description: Operation finished (or replayed), content: { application/json: { schema: { type: object, properties: { operation: { $ref: "#/components/schemas/Operation" }, replayed: { type: boolean } } } } } }, "404": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" } }
+  /email/accounts/{id}/activate:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [Email]
+      summary: Re-activate a suspended account (email:write)
+      parameters:
+        - { name: Idempotency-Key, in: header, schema: { type: string, maxLength: 128 } }
+      responses: { "200": { description: Operation finished (or replayed), content: { application/json: { schema: { type: object, properties: { operation: { $ref: "#/components/schemas/Operation" }, replayed: { type: boolean } } } } } }, "404": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" } }
+  /email/sync:
+    post:
+      tags: [Email]
+      summary: Reconcile all accounts with the provider (email:write)
+      description: Operation `email.sync`. Imports accounts created at the provider, refreshes names/status, marks accounts deleted at the provider as `missing`. The operation result holds created/updated/missing/total.
+      parameters:
+        - { name: Idempotency-Key, in: header, schema: { type: string, maxLength: 128 } }
+      responses: { "200": { description: Operation finished (or replayed), content: { application/json: { schema: { type: object, properties: { operation: { $ref: "#/components/schemas/Operation" }, replayed: { type: boolean } } } } } }, "409": { $ref: "#/components/responses/Error" }, "503": { $ref: "#/components/responses/Error" } }
   /operations:
     get:
       tags: [Operations]
@@ -775,3 +857,39 @@ components:
       allOf:
         - { $ref: "#/components/schemas/PageMeta" }
         - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/EsimProfile" } } } }
+    EmailAccount:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: [string, "null"], format: uuid }
+        first_name: { type: string }
+        last_name: { type: string }
+        email: { type: string, format: email }
+        organization_id: { type: [string, "null"], format: uuid }
+        organization_name: { type: [string, "null"] }
+        status: { type: string, enum: [pending, active, suspended, missing] }
+        service_type: { type: string, example: google_workspace }
+        provider_account_id: { type: [string, "null"] }
+        last_error: { type: string }
+        synced_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+    CreateEmailAccount:
+      type: object
+      required: [first_name, last_name, email]
+      properties:
+        first_name: { type: string, maxLength: 60 }
+        last_name: { type: string, maxLength: 60 }
+        email: { type: string, format: email, description: Must belong to WORKSPACE_DOMAIN when configured }
+        user_id: { type: string, format: uuid }
+        organization_id: { type: string, format: uuid }
+    UpdateEmailAccount:
+      type: object
+      properties:
+        first_name: { type: string }
+        last_name: { type: string }
+        user_id: { type: [string, "null"], format: uuid }
+        organization_id: { type: [string, "null"], format: uuid }
+    EmailAccountPage:
+      allOf:
+        - { $ref: "#/components/schemas/PageMeta" }
+        - { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/EmailAccount" } } } }

@@ -40,7 +40,10 @@ type Config struct {
 	DeviceCallTimeout  time.Duration
 	ESimSyncInterval   time.Duration // 0 disables scheduled eSIM profile sync
 	LineExpiryWarnDays int
-	EnableMockAdapter  bool // register the in-memory GoIP mock (never in production)
+	EmailProvider      string        // registry key; empty = mock when ENABLE_MOCK_ADAPTER else google_workspace
+	EmailSyncInterval  time.Duration // 0 disables scheduled email sync
+	WorkspaceDomain    string        // when set, new addresses must belong to it
+	EnableMockAdapter  bool          // register the in-memory GoIP mock (never in production)
 }
 
 // Load reads configuration from the process environment.
@@ -121,6 +124,14 @@ func load(get func(string) string) (*Config, error) {
 		c.ESimSyncInterval = 0
 	} else if v != "" {
 		c.ESimSyncInterval = dur("ESIM_SYNC_INTERVAL", 15*time.Minute)
+	}
+	c.EmailProvider = strings.TrimSpace(get("EMAIL_PROVIDER"))
+	c.WorkspaceDomain = strings.ToLower(strings.TrimSpace(get("WORKSPACE_DOMAIN")))
+	c.EmailSyncInterval = 15 * time.Minute
+	if v := strings.TrimSpace(get("EMAIL_SYNC_INTERVAL")); v == "0" {
+		c.EmailSyncInterval = 0
+	} else if v != "" {
+		c.EmailSyncInterval = dur("EMAIL_SYNC_INTERVAL", 15*time.Minute)
 	}
 	c.CookieSecure = boolean("COOKIE_SECURE", c.Env == "production")
 	c.EnableMockAdapter = boolean("ENABLE_MOCK_ADAPTER", c.Env != "production")
