@@ -2,7 +2,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 TEST_DATABASE_URL ?= postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
 
-.PHONY: help env secrets up down logs ps build run test test-race cover vet sqlc migrate-up migrate-down report
+.PHONY: panel-dev panel-test panel-api help env secrets up down logs ps build run test test-race cover vet sqlc migrate-up migrate-down report
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -19,9 +19,9 @@ env: ## Create .env from .env.example with generated secrets (no-op if .env exis
 	  sed -i "s|^MASTER_KEY=.*|MASTER_KEY=$$(openssl rand -base64 32)|; s|^JWT_SECRET=.*|JWT_SECRET=$$(openssl rand -hex 32)|; s|^ADMIN_PASSWORD=.*|ADMIN_PASSWORD=$$adm|" .env; \
 	  echo "Created .env. Admin login: admin@example.com / $$adm"; fi
 
-up: env ## Build and start the whole stack (PostgreSQL + API)
+up: env ## Build and start the whole stack (PostgreSQL + API + panel)
 	docker compose up -d --build
-	@echo "API: http://localhost:$${API_PORT:-8080}/api/v1/docs"
+	@echo "API: http://localhost:$${API_PORT:-8080}/api/v1/docs   Panel: http://localhost:$${PANEL_PORT:-3000}"
 
 down: ## Stop the stack
 	docker compose down
@@ -58,6 +58,15 @@ migrate-up: ## Apply migrations to DATABASE_URL
 
 migrate-down: ## Roll back the last migration
 	cd backend && go run ./cmd/migrate down
+
+panel-dev: ## Run the panel in dev mode (API must be on :8080)
+	cd panel && npm run dev
+
+panel-test: ## Panel type-check + unit tests
+	cd panel && npm run typecheck && npm test
+
+panel-api: ## Regenerate the typed API client from backend/api/openapi.yaml
+	cd panel && npm run gen:api
 
 report: ## Build a phase report PDF: make report PHASE=1
 	cd tools/report && node build.js $(PHASE)

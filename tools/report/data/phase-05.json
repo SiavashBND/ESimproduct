@@ -1,0 +1,294 @@
+{
+ "date": "2026-12-18",
+ "title": "توسعه پنل مدیریت",
+ "summary": "پنل Next.js فارسی و RTL ساخته شد و با API و PostgreSQL واقعی (Adapterها Mock) تست دودی شد: ورود، بازیابی نشست، همه صفحات اصلی، ساخت حساب ایمیل با رمز یک‌بار، تعلیق، ساخت کاربر و محدودیت نقش مشاهده‌گر. منو و دکمه‌ها بر اساس دسترسی نمایش داده می‌شوند. اسکرین‌شات‌ها در همین گزارش است.",
+ "phases": [
+  {
+   "name": "هسته اصلی",
+   "status": "done"
+  },
+  {
+   "name": "اتصال GoIP (Adapter واقعی منتظر مستندات)",
+   "status": "partial"
+  },
+  {
+   "name": "مدیریت SIM / eSIM (Adapter واقعی منتظر مستندات)",
+   "status": "partial"
+  },
+  {
+   "name": "اتصال ایمیل Google Workspace (Adapter واقعی منتظر credential)",
+   "status": "partial"
+  },
+  {
+   "name": "توسعه پنل مدیریت",
+   "status": "done"
+  },
+  {
+   "name": "تست و آماده‌سازی استقرار",
+   "status": "todo"
+  }
+ ],
+ "tasks": [
+  {
+   "task": "راه‌اندازی Next.js + TypeScript + Tailwind، Vazirmatn، RTL",
+   "status": "done",
+   "note": "Next 16، Tailwind 4؛ فونت بدون CDN"
+  },
+  {
+   "task": "ورود، مدیریت نشست و منو بر اساس دسترسی",
+   "status": "done",
+   "note": "Access Token فقط در حافظه؛ refresh با کوکی HttpOnly؛ تکرار خودکار پس از ۴۰۱"
+  },
+  {
+   "task": "Client تایپ‌شده از روی openapi.yaml",
+   "status": "done",
+   "note": "openapi-typescript + openapi-fetch؛ make panel-api"
+  },
+  {
+   "task": "Dashboard",
+   "status": "done",
+   "note": "شمارنده‌ها، دستگاه‌های آفلاین، انقضای نزدیک، عملیات ناموفق"
+  },
+  {
+   "task": "Users",
+   "status": "done",
+   "note": "فهرست/جستجو/فیلتر، ثبت و ویرایش، نقش‌ها، سرویس‌های اختصاص‌یافته"
+  },
+  {
+   "task": "Devices",
+   "status": "done",
+   "note": "فهرست، جزئیات، پورت‌ها، رویدادها، همگام‌سازی، ثبت/ویرایش/حذف"
+  },
+  {
+   "task": "SIM / eSIM",
+   "status": "done",
+   "note": "خطوط، اپراتورها، پروفایل‌ها، اختصاص کاربر و پورت، مصرف"
+  },
+  {
+   "task": "Email Management",
+   "status": "done",
+   "note": "فهرست، ساخت (نمایش یک‌بار رمز)، ویرایش، تعلیق/فعال‌سازی، Sync"
+  },
+  {
+   "task": "Logs & Reports + سازمان‌ها",
+   "status": "done",
+   "note": "Audit، عملیات سیستم، درخواست‌های API؛ سازمان‌ها"
+  },
+  {
+   "task": "جدول‌ها: جستجو، فیلتر، صفحه‌بندی؛ فرم‌ها با اعتبارسنجی",
+   "status": "done",
+   "note": "خطای فیلد از API کنار فیلد نمایش داده می‌شود"
+  },
+  {
+   "task": "نمایش خطاها و هشدارها",
+   "status": "done",
+   "note": "Toast، Alert، پیام فارسی برای کدهای خطا"
+  },
+  {
+   "task": "افزودن پنل به Docker Compose",
+   "status": "done",
+   "note": "Dockerfile چندمرحله‌ای standalone؛ اجرای واقعی Docker در این محیط ممکن نبود"
+  },
+  {
+   "task": "صفحه مدیریت API Clients",
+   "status": "todo",
+   "note": "API آماده است؛ رابط کاربری در این مرحله ساخته نشد"
+  }
+ ],
+ "modules": [
+  [
+   "panel/src/app/(app)/*",
+   "صفحات: Dashboard، Users، Organizations، Devices، Lines، Email، Logs"
+  ],
+  [
+   "panel/src/api/client.ts",
+   "کلاینت تایپ‌شده، توکن، refresh تک‌پرواز، ApiError"
+  ],
+  [
+   "panel/src/api/schema.d.ts",
+   "تولیدشده از openapi.yaml (دستی ویرایش نشود)"
+  ],
+  [
+   "panel/src/lib/auth.tsx",
+   "AuthProvider: ورود، خروج، بازیابی نشست، can()"
+  ],
+  [
+   "panel/src/components/{ui,shell}.tsx",
+   "اجزای UI، جدول، مودال، Toast، چارچوب و منو بر اساس دسترسی"
+  ],
+  [
+   "panel/Dockerfile · docker-compose.yml",
+   "سرویس panel و پروکسی /api/v1"
+  ],
+  [
+   "panel/e2e/{smoke.js,seed.py}",
+   "تست دودی Playwright و داده نمونه"
+  ]
+ ],
+ "endpoints": [
+  [
+   "POST",
+   "/api/v1/email/accounts (اصلاح قرارداد)",
+   "پاسخ ۲۰۰ و ۲۰۱ هر دو با schema واحد EmailCreateResult برای کلاینت تایپ‌شده"
+  ]
+ ],
+ "db": [
+  [
+   "—",
+   "بدون تغییر",
+   "مرحله ۵ تغییری در دیتابیس ندارد"
+  ]
+ ],
+ "tests": {
+  "total": 89,
+  "passed": 89,
+  "failed": 0,
+  "skipped": 0,
+  "coverage_total": 86.6,
+  "coverage": [
+   [
+    "backend (کل، بدون تغییر)",
+    86.6
+   ],
+   [
+    "internal/email",
+    85.5
+   ],
+   [
+    "internal/lines",
+    87.2
+   ],
+   [
+    "internal/app",
+    93.2
+   ]
+  ],
+  "note": "بک‌اند: ۸۹ تست قبلی همچنان سبز. پنل: ۱۳ تست واحد (دسترسی‌ها، برچسب‌ها، خطای فرم، کلاینت با refresh و ۴۰۱) + type-check + build تولیدی. E2E با API و PostgreSQL واقعی: ریدایرکت ناشناس، خطای رمز اشتباه، بازیابی نشست، ساخت حساب ایمیل و رمز یک‌بار، تعلیق، ساخت کاربر، خروج، و مشاهده‌گر بدون دکمه‌های نوشتن و بدون صفحه لاگ. پوشش کد پنل اندازه‌گیری نشده است."
+ },
+ "run": [
+  {
+   "title": "کل مجموعه",
+   "cmd": "make up   # پنل: http://localhost:3000"
+  },
+  {
+   "title": "توسعه و تست پنل",
+   "cmd": "make panel-dev\nmake panel-test"
+  },
+  {
+   "title": "تست دودی E2E (API و پنل در حال اجرا)",
+   "cmd": "python3 panel/e2e/seed.py\nnode panel/e2e/smoke.js"
+  }
+ ],
+ "decisions": [
+  [
+   "پروکسی /api/v1 در Next",
+   "کوکی refresh با SameSite=Strict فقط روی همان origin ارسال می‌شود؛ بدون CORS."
+  ],
+  [
+   "Access Token فقط در حافظه",
+   "XSS نتواند آن را از localStorage بخواند؛ با reload از کوکی refresh بازیابی می‌شود."
+  ],
+  [
+   "Client تایپ‌شده تولیدی",
+   "تغییر قرارداد API در زمان type-check پنل دیده می‌شود."
+  ],
+  [
+   "پنل بدون state-library",
+   "useQuery کوچک کافی بود؛ وابستگی کمتر."
+  ],
+  [
+   "مخفی‌سازی بر اساس permission",
+   "فقط UX؛ اعمال واقعی دسترسی همچنان در API است."
+  ],
+  [
+   "پیام‌های فیلد از API انگلیسی است",
+   "کدهای خطا فارسی ترجمه می‌شوند ولی detail هر فیلد همان متن API است (بدهی جزئی)."
+  ]
+ ],
+ "risks": [
+  [
+   "Docker در این محیط اجرا نشد",
+   "Dockerfile و compose فقط از نظر ساختار بررسی شدند؛ build واقعی روی سرور کارفرما باید تأیید شود."
+  ],
+  [
+   "Adapterهای واقعی GoIP، eSIM و Google نیستند",
+   "پنل با Mock تست شد؛ رفتار واقعی پس از دریافت مستندات."
+  ],
+  [
+   "صفحه API Clients ساخته نشد",
+   "فعلاً فقط از طریق Swagger/API."
+  ],
+  [
+   "تست دودی دستی-اجرایی است",
+   "در CI مرحله ۶ باید خودکار شود."
+  ],
+  [
+   "ریسپانسیو موبایل کامل بررسی نشد",
+   "منوی کناری در موبایل پنهان است و منوی جایگزین ندارد (بدهی)."
+  ]
+ ],
+ "client_needs": [
+  "(اختیاری) لوگو و رنگ‌های برند.",
+  "مستندات رسمی GoIP، تأمین‌کننده eSIM و credential گوگل برای Adapterهای واقعی.",
+  "تأیید اجرای Docker روی سرور هدف و دامنه/HTTPS برای production (COOKIE_SECURE=true).",
+  "تأیید صریح: «شروع مرحله ۶».",
+  "تصمیم: صفحه API Clients در مرحله ۶ اضافه شود یا نه."
+ ],
+ "next_plan": [
+  "تست یکپارچه با Mock و در صورت امکان دستگاه واقعی",
+  "تست بار و امنیت (OWASP، rate limit، headers)",
+  "CI (GitHub Actions) شامل تست بک‌اند، پنل و E2E",
+  "Backup/Restore PostgreSQL و Runbook",
+  "مرور نهایی، Dockerfile production و HTTPS"
+ ],
+ "screens": [
+  [
+   "02-dashboard.png",
+   "داشبورد"
+  ],
+  [
+   "03-users.png",
+   "کاربران"
+  ],
+  [
+   "09-device-detail.png",
+   "جزئیات دستگاه و پورت‌ها"
+  ],
+  [
+   "05-lines.png",
+   "خطوط SIM/eSIM"
+  ],
+  [
+   "10-esim-profiles.png",
+   "پروفایل‌های eSIM"
+  ],
+  [
+   "06-email.png",
+   "مدیریت ایمیل"
+  ],
+  [
+   "11-email-created.png",
+   "نمایش یک‌بار رمز اولیه"
+  ],
+  [
+   "12-email-validation.png",
+   "اعتبارسنجی فرم"
+  ],
+  [
+   "07-logs.png",
+   "لاگ‌ها"
+  ],
+  [
+   "14-viewer-email.png",
+   "نقش مشاهده‌گر (بدون دکمه‌های نوشتن)"
+  ],
+  [
+   "15-viewer-forbidden.png",
+   "صفحه بدون دسترسی"
+  ],
+  [
+   "01-login.png",
+   "ورود"
+  ]
+ ]
+}

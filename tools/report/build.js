@@ -63,6 +63,10 @@ ul{margin:4px 0;padding-right:20px}
 .kpis{display:flex;gap:10px;margin:8px 0}.kpi{flex:1;border:1px solid #cfd9e3;border-radius:8px;padding:6px 10px;text-align:center}
 .kpi b{display:block;font-size:16pt;color:#0b3d62}.kpi span{font-size:9pt;color:#5b6775}
 .box{background:#fff8e6;border:1px solid #f0d58a;border-radius:8px;padding:8px 12px}
+  .shots{display:flex;flex-wrap:wrap;gap:8px}
+  .shots figure{width:48.5%;margin:0;break-inside:avoid}
+  .shots img{width:100%;border:1px solid #cbd5e1;border-radius:6px}
+  .shots figcaption{font-size:10px;color:#475569;text-align:center;margin:2px 0 8px}
 </style></head><body>
 <div class="cover">
 <h1>گزارش پیشرفت — مرحله ${phaseNo}: ${esc(data.title)}</h1>
@@ -89,6 +93,8 @@ ${table(['ماژول', 'Coverage'], t.coverage.map((c) => [c[0], c[1] + '٪']), 
 <p>${esc(t.note)}</p>`)}
 
 ${section(9, 'نحوه اجرا و بررسی', data.run.map((r) => `<p>${esc(r.title)}</p><pre>${raw(r.cmd)}</pre>`).join(''))}
+
+${data.screens ? section('★', 'تصاویر پنل (اسکرین‌شات از اجرای واقعی با API و PostgreSQL)', `<div class="shots">${data.screens.map(([f, cap]) => `<figure><img src="data:image/png;base64,${fs.readFileSync(path.join(root, 'docs', 'reports', 'screens', f)).toString('base64')}"><figcaption>${esc(cap)}</figcaption></figure>`).join('')}</div>`) : ''}
 
 ${section(10, 'تصمیم‌های فنی و دلیل آن‌ها', table(['تصمیم', 'دلیل'], data.decisions))}
 

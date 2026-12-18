@@ -29,5 +29,16 @@ services:
       - "127.0.0.1:${API_PORT:-8080}:8080"
     restart: unless-stopped
 
+  panel:
+    build:
+      context: ./panel
+      args:
+        API_URL: http://api:8080
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-3000}:3000"
+    restart: unless-stopped
+
 volumes:
   pgdata:

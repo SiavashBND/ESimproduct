@@ -1,6 +1,6 @@
 # پیشرفت پروژه
-مرحله فعلی: ۴ — اتصال ایمیل (Google Workspace)
-وضعیت: تمام‌شده با Mock، منتظر تأیید (Adapter واقعی گوگل منتظر credential)
+مرحله فعلی: ۵ — توسعه پنل مدیریت
+وضعیت: تمام‌شده، منتظر تأیید (Adapterهای واقعی GoIP/eSIM/Google همچنان منتظر مستندات و credential)
 
 ## مراحل
 | مرحله | وضعیت | تاریخ اتمام | گزارش |
@@ -9,13 +9,15 @@
 | ۲ اتصال GoIP | ⚠️ Interface/Mock/زیرساخت کامل؛ Adapter واقعی منتظر مستندات | 2026-12-16 | reports/phase-02-report.pdf |
 | ۳ مدیریت SIM / eSIM | ⚠️ اپراتور/خط/پورت/Sync/انقضا کامل با Mock؛ Adapter واقعی eSIM منتظر مستندات | 2026-12-17 | reports/phase-03-report.pdf |
 | ۴ اتصال ایمیل (Google Workspace) | ⚠️ حساب‌ها/تعلیق/Sync/Retry کامل با Mock؛ Adapter واقعی منتظر credential | 2026-12-17 | reports/phase-04-report.pdf |
-| ۵ پنل مدیریت | ⏳ | | |
+| ۵ پنل مدیریت | ✅ (صفحه API Clients ساخته نشد؛ Docker اجرا نشد) | 2026-12-18 | reports/phase-05-report.pdf |
 | ۶ تست و آماده‌سازی استقرار | ⏳ | | |
 
 ## سؤالات باز
 - (مرحله ۲، **مسدودکننده Adapter واقعی**) مدل دقیق GoIP، نسخه Firmware، روش ارتباط رسمی (HTTP/SMPP/…) و مستندات API چیست؟ دسترسی شبکه خصوصی به یک دستگاه تست ممکن است؟
 - (مرحله ۳، **مسدودکننده Adapter واقعی**) تأمین‌کننده eSIM کیست؟ مستندات API و کلید Sandbox در دسترس است؟
 - (مرحله ۴، **مسدودکننده Adapter واقعی**) دامنه Workspace، سرویس‌اکانت و ایمیل Super Admin برای Impersonation؟
+- (مرحله ۵) Docker/`make up` با سرویس panel در این محیط اجرا نشد؛ فقط `docker compose config` و build محلی `next build` بررسی شد. روی سرور کارفرما تأیید شود.
+- (مرحله ۵) آیا صفحه مدیریت API Clients در پنل لازم است؟
 - Docker daemon در محیط توسعه این مرحله در دسترس نبود: `make up` و Dockerfile فقط از نظر پیکربندی (`docker compose config`) بررسی شد؛ اجرای واقعی کانتینرها باید روی سیستم کارفرما/سرور تأیید شود.
 
 ## تصمیم‌های فنی
@@ -42,3 +44,6 @@
 - (مرحله ۴) رمز اولیه حساب ایمیل تصادفی است و فقط در پاسخ ساخت (`Cache-Control: no-store`) برمی‌گردد؛ در DB/audit/operations/لاگ ذخیره نمی‌شود.
 - (مرحله ۴) Retry با Exponential Backoff فقط برای 429/5xx (۴ تلاش)؛ شکست ساخت، رکورد محلی موقت را حذف می‌کند و Sync رکورد ناقص را adopt می‌کند.
 - (مرحله ۴) حذف حساب پیاده نشده؛ حساب حذف‌شده در گوگل پس از Sync وضعیت `missing` می‌گیرد. راهنمای راه‌اندازی: `docs/google-setup.md`.
+- (مرحله ۵) پنل `/api/v1` را به API پروکسی می‌کند تا کوکی refresh (SameSite=Strict) first-party بماند؛ Access Token فقط در حافظه است. منو/دکمه‌ها بر اساس permission پنهان می‌شوند (اعمال واقعی در API).
+- (مرحله ۵) کلاینت API از `openapi.yaml` تولید می‌شود (`make panel-api`)؛ پاسخ ساخت حساب ایمیل برای تایپ‌شدن با یک schema مشترک (EmailCreateResult) برای ۲۰۰ و ۲۰۱ تعریف شد.
+- (مرحله ۵) بدهی: جزئیات خطای فیلدها از API انگلیسی است؛ منوی موبایل ندارد.

@@ -1,0 +1,16 @@
+@import "tailwindcss";
+@import "@fontsource-variable/vazirmatn";
+
+@theme {
+  --font-sans: "Vazirmatn Variable", system-ui, sans-serif;
+  --color-brand-50: #eef6ff;
+  --color-brand-100: #d9eaff;
+  --color-brand-500: #2563eb;
+  --color-brand-600: #1d4ed8;
+  --color-brand-700: #1e40af;
+}
+
+html { font-family: var(--font-sans); }
+body { @apply bg-slate-50 text-slate-800 antialiased; }
+/* keep numbers, e-mail addresses and codes readable inside RTL text */
+.ltr { direction: ltr; unicode-bidi: plaintext; text-align: right; }
