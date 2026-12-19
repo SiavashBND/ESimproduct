@@ -6,11 +6,13 @@
 const fs = require('fs');
 const path = require('path');
 
-const phaseNo = parseInt(process.argv[2], 10);
-if (!phaseNo) { console.error('usage: node build.js <phase>'); process.exit(2); }
-const nn = String(phaseNo).padStart(2, '0');
+// `node build.js final` builds the comprehensive final report from data/final.json
+const isFinal = process.argv[2] === 'final';
+const phaseNo = isFinal ? 0 : parseInt(process.argv[2], 10);
+if (!isFinal && !phaseNo) { console.error('usage: node build.js <phase|final>'); process.exit(2); }
+const nn = isFinal ? 'final' : String(phaseNo).padStart(2, '0');
 const root = path.resolve(__dirname, '..', '..');
-const data = JSON.parse(fs.readFileSync(path.join(__dirname, 'data', `phase-${nn}.json`), 'utf8'));
+const data = JSON.parse(fs.readFileSync(path.join(__dirname, 'data', isFinal ? 'final.json' : `phase-${nn}.json`), 'utf8'));
 const outDir = path.join(root, 'docs', 'reports');
 fs.mkdirSync(outDir, { recursive: true });
 
@@ -35,7 +37,7 @@ const doingCount = data.phases.filter((p) => p.status === 'doing' || p.status ==
 const percent = Math.round(((doneCount + doingCount * 0.5) / data.phases.length) * 100);
 
 const t = data.tests;
-const html = `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>گزارش مرحله ${phaseNo}</title>
+const html = `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>${isFinal ? 'گزارش نهایی پروژه' : 'گزارش مرحله ' + phaseNo}</title>
 <style>
 @font-face{font-family:Vazirmatn;font-weight:400;src:url(data:font/woff2;base64,${font('Vazirmatn-Regular.woff2')}) format('woff2')}
 @font-face{font-family:Vazirmatn;font-weight:700;src:url(data:font/woff2;base64,${font('Vazirmatn-Bold.woff2')}) format('woff2')}
@@ -69,7 +71,7 @@ ul{margin:4px 0;padding-right:20px}
   .shots figcaption{font-size:10px;color:#475569;text-align:center;margin:2px 0 8px}
 </style></head><body>
 <div class="cover">
-<h1>گزارش پیشرفت — مرحله ${phaseNo}: ${esc(data.title)}</h1>
+<h1>${isFinal ? 'گزارش نهایی جامع پروژه' : 'گزارش پیشرفت — مرحله ' + phaseNo}: ${esc(data.title)}</h1>
 <div class="sub">${esc(jalali)} &nbsp;|&nbsp; <span class="ltr">${gregorian}</span></div>
 </div>
 
@@ -105,8 +107,8 @@ ${section(12, 'نیازمندی‌ها از کارفرما برای مرحله �
 ${section(13, 'برنامه مرحله بعد', list(data.next_plan))}
 </body></html>`;
 
-const htmlPath = path.join(outDir, `phase-${nn}-report.html`);
-const pdfPath = path.join(outDir, `phase-${nn}-report.pdf`);
+const htmlPath = path.join(outDir, `${isFinal ? 'final' : 'phase-' + nn}-report.html`);
+const pdfPath = path.join(outDir, `${isFinal ? 'final' : 'phase-' + nn}-report.pdf`);
 fs.writeFileSync(htmlPath, html);
 
 (async () => {

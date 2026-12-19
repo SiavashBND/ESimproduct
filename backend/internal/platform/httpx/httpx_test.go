@@ -1,12 +1,17 @@
 package httpx
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,7 +57,7 @@ func TestPaging(t *testing.T) {
 	p, err = ParsePaging(httptest.NewRequest("GET", "/", nil))
 	require.NoError(t, err)
 	require.Equal(t, Paging{20, 0}, p)
-	for _, q := range []string{"limit=0", "limit=101", "limit=x", "offset=-1", "offset=z"} {
+	for _, q := range []string{"limit=0", "limit=101", "limit=x", "offset=-1", "offset=z", "offset=3000000000", "offset=1000000001"} {
 		_, err = ParsePaging(httptest.NewRequest("GET", "/?"+q, nil))
 		require.Error(t, err, q)
 	}
@@ -67,4 +72,24 @@ func TestParseUUIDAndWrap(t *testing.T) {
 	rec := httptest.NewRecorder()
 	Wrap(func(http.ResponseWriter, *http.Request) error { return ErrForbidden })(rec, httptest.NewRequest("GET", "/", nil))
 	require.Equal(t, 403, rec.Code)
+}
+
+func TestDatabaseUnavailableIsA503(t *testing.T) {
+	for _, err := range []error{
+		fmt.Errorf("wrapped: %w", &net.OpError{Op: "dial", Err: errors.New("connection refused")}),
+		&pgconn.PgError{Code: "57P01"}, &pgconn.PgError{Code: "08006"}, context.DeadlineExceeded, io.ErrUnexpectedEOF,
+	} {
+		rec := httptest.NewRecorder()
+		WriteError(rec, httptest.NewRequest("GET", "/", nil), fmt.Errorf("query: %w", err))
+		require.Equal(t, 503, rec.Code, "%T", err)
+		require.Equal(t, "5", rec.Header().Get("Retry-After"))
+		require.Contains(t, rec.Body.String(), "DATABASE_UNAVAILABLE")
+	}
+	// ordinary failures stay 500, and a SQL syntax/constraint problem is not "unavailable"
+	for _, err := range []error{errors.New("boom"), &pgconn.PgError{Code: "23505"}, &pgconn.PgError{Code: "42P01"}} {
+		rec := httptest.NewRecorder()
+		WriteError(rec, httptest.NewRequest("GET", "/", nil), err)
+		require.Equal(t, 500, rec.Code)
+		require.NotContains(t, rec.Body.String(), "boom")
+	}
 }

@@ -1,0 +1,249 @@
+{
+ "date": "2026-12-19",
+ "title": "تست و آماده‌سازی استقرار",
+ "summary": "تست امنیت، عملکرد و بازیابی روی API واقعی و PostgreSQL انجام شد و فایل‌های استقرار production آماده است. در این مرحله دو ضعف واقعی پیدا و رفع شد: offset بسیار بزرگ می‌توانست خطای ۵۰۰ بدهد، و قطع دیتابیس خطای ۵۰۰ می‌داد (اکنون ۵۰۳ با Retry-After و بازیابی خودکار). مواردی که در این محیط ممکن نبود: اجرای Docker/استقرار روی سرور تمیز، govulncheck (دسترسی به vuln.go.dev بسته بود) و تست با دستگاه GoIP واقعی. گزارش نهایی جامع جداگانه تهیه شد.",
+ "phases": [
+  {
+   "name": "هسته اصلی",
+   "status": "done"
+  },
+  {
+   "name": "اتصال GoIP (Adapter واقعی منتظر مستندات)",
+   "status": "partial"
+  },
+  {
+   "name": "مدیریت SIM / eSIM (Adapter واقعی منتظر مستندات)",
+   "status": "partial"
+  },
+  {
+   "name": "اتصال ایمیل Google Workspace (Adapter واقعی منتظر credential)",
+   "status": "partial"
+  },
+  {
+   "name": "توسعه پنل مدیریت",
+   "status": "done"
+  },
+  {
+   "name": "تست و آماده‌سازی استقرار (استقرار واقعی روی سرور تأیید نشده)",
+   "status": "partial"
+  }
+ ],
+ "tasks": [
+  {
+   "task": "تست ارتباط تجهیزات (Integration با Mock)",
+   "status": "done",
+   "note": "منطق وصل/قطع، آستانه offline، خطای رمز، قفل sync. دستگاه واقعی در دسترس نبود"
+  },
+  {
+   "task": "تست کامل APIها",
+   "status": "done",
+   "note": "۹۴ تست روی PostgreSQL 16 واقعی (-race)؛ testcontainers به‌دلیل نبود Docker جایگزین شد (در CI از service container استفاده می‌شود)"
+  },
+  {
+   "task": "تست امنیت: احراز هویت و دسترسی",
+   "status": "done",
+   "note": "پیمایش خودکار همه مسیرها: هر مسیر محافظت‌شده بدون توکن ۴۰۱ می‌دهد؛ مشاهده‌گر روی هیچ مسیر نوشتنی موفق نمی‌شود"
+  },
+  {
+   "task": "gosec",
+   "status": "done",
+   "note": "۴۴ هشدار اولیه ← ۰ باز: ۱ ضعف واقعی (offset) رفع شد، ۶ مورد false positive با توضیح، ۳۸ مورد G115 در CI با دلیل مستثنا"
+  },
+  {
+   "task": "npm audit",
+   "status": "done",
+   "note": "۰ آسیب‌پذیری (با dev و بدون dev)"
+  },
+  {
+   "task": "govulncheck",
+   "status": "todo",
+   "note": "host مورد نیاز (vuln.go.dev) در این محیط مسدود بود؛ در CI و make security اجرا می‌شود"
+  },
+  {
+   "task": "Load test با k6",
+   "status": "done",
+   "note": "۲۸۴٬۴۴۹ درخواست، ۵٬۶۸۴ req/s، p95=۹٫۸۵ms، خطا ۰٪ (۵۰ کاربر همزمان)"
+  },
+  {
+   "task": "تست خطا و بازیابی: قطع دیتابیس",
+   "status": "done",
+   "note": "/health=200، /ready=503، API پاسخ ۵۰۳ JSON، بازیابی خودکار بدون restart"
+  },
+  {
+   "task": "تست خطا و بازیابی: قطع دستگاه و خطای گوگل",
+   "status": "done",
+   "note": "تست‌های واحد/API: Retry با backoff، پیام قابل فهم، رکورد ناقص پاک می‌شود"
+  },
+  {
+   "task": "Backup و Restore",
+   "status": "done",
+   "note": "pg_dump/pg_restore واقعی؛ تعداد ردیف‌ها یکسان و ورود روی دیتابیس بازیابی‌شده موفق"
+  },
+  {
+   "task": "Dockerfile و docker-compose.prod.yml، Reverse Proxy با TLS",
+   "status": "partial",
+   "note": "Caddy با TLS خودکار؛ فقط از نظر ساختار (compose config) بررسی شد، Docker اجرا نشد"
+  },
+  {
+   "task": "راهنمای docs/deployment.md + اسکریپت‌های backup/restore + CI",
+   "status": "done",
+   "note": "استقرار واقعی روی سرور تمیز هنوز انجام نشده است"
+  },
+  {
+   "task": "گزارش نهایی جامع پروژه",
+   "status": "done",
+   "note": "docs/reports/final-report.pdf"
+  }
+ ],
+ "modules": [
+  [
+   "backend/internal/app/security_test.go",
+   "پیمایش همه مسیرها: احراز هویت اجباری، مشاهده‌گر فقط‌خواندنی، هدرها، سقف‌ها"
+  ],
+  [
+   "backend/internal/platform/httpx",
+   "سقف offset؛ نگاشت قطع دیتابیس به ۵۰۳ + Retry-After"
+  ],
+  [
+   "tools/drills/recovery.sh",
+   "قطع/وصل دیتابیس و backup/restore روی باینری واقعی"
+  ],
+  [
+   "tools/loadtest/k6.js",
+   "سناریوی بار روی endpointهای اصلی"
+  ],
+  [
+   "docker-compose.prod.yml · deploy/Caddyfile · deploy/env.prod.example",
+   "استقرار production با TLS"
+  ],
+  [
+   "tools/backup/{backup,restore}.sh",
+   "پشتیبان‌گیری روزانه و بازیابی"
+  ],
+  [
+   "docs/deployment.md · .github/workflows/ci.yml",
+   "راهنمای استقرار و CI"
+  ]
+ ],
+ "endpoints": [
+  [
+   "—",
+   "بدون endpoint جدید",
+   "رفتار خطا: ۵۰۳ DATABASE_UNAVAILABLE با Retry-After؛ offset > 1e9 ← ۴۲۲"
+  ]
+ ],
+ "db": [
+  [
+   "—",
+   "بدون تغییر",
+   "بدون migration جدید"
+  ]
+ ],
+ "tests": {
+  "total": 94,
+  "passed": 94,
+  "failed": 0,
+  "skipped": 0,
+  "coverage_total": 86.6,
+  "coverage": [
+   [
+    "internal/app",
+    93.5
+   ],
+   [
+    "internal/platform/httpx",
+    97.0
+   ],
+   [
+    "internal/email",
+    85.5
+   ],
+   [
+    "internal/lines",
+    87.2
+   ],
+   [
+    "internal/devices",
+    85.7
+   ],
+   [
+    "internal/auth",
+    88.0
+   ],
+   [
+    "internal/platform/db",
+    76.5
+   ]
+  ],
+  "note": "۹۴ تست بک‌اند (۵ تست جدید) + ۱۳ تست واحد پنل + ۱۵ بررسی E2E + drill بازیابی + k6. مجموع بدون شکست و بدون skip. پوشش سرویس‌ها بالاتر از ۷۰٪ است."
+ },
+ "run": [
+  {
+   "title": "تست‌ها و امنیت",
+   "cmd": "make test-race\nmake panel-test\nmake security"
+  },
+  {
+   "title": "بازیابی و بار",
+   "cmd": "make drill\nPASSWORD=... make loadtest"
+  },
+  {
+   "title": "استقرار",
+   "cmd": "cp deploy/env.prod.example .env.prod\ndocker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build"
+  }
+ ],
+ "decisions": [
+  [
+   "G115 در CI مستثنا شد",
+   "limit حداکثر ۱۰۰ و offset حداکثر 1e9 است؛ بقیه تبدیل‌ها قبلاً بازه‌سنجی شده‌اند."
+  ],
+  [
+   "قطع دیتابیس = ۵۰۳",
+   "کلاینت و load balancer می‌توانند تلاش مجدد کنند؛ ۵۰۰ یعنی باگ."
+  ],
+  [
+   "API فقط از طریق Caddy",
+   "TRUST_PROXY=true فقط پشت پروکسی امن است؛ پورت API منتشر نمی‌شود."
+  ],
+  [
+   "شبکه internal بدون اینترنت",
+   "دیتابیس و پنل راه خروجی ندارند؛ فقط API برای گوگل/تأمین‌کننده خروجی دارد."
+  ],
+  [
+   "k6 روی همان ماشین",
+   "عدد‌ها سقف نرم‌افزاری روی داده کم‌حجم‌اند، نه ظرفیت production."
+  ]
+ ],
+ "risks": [
+  [
+   "Adapterهای واقعی GoIP، eSIM و Google نیستند",
+   "بزرگ‌ترین شکاف تحویل؛ در production این سه بخش تا رسیدن مستندات/credential کار نمی‌کنند."
+  ],
+  [
+   "استقرار Docker تأیید نشده",
+   "فقط compose config و build محلی پنل؛ اولین استقرار روی سرور تمیز باید طبق docs/deployment.md انجام شود."
+  ],
+  [
+   "govulncheck اجرا نشد",
+   "در CI اجرا می‌شود؛ تا آن زمان آسیب‌پذیری وابستگی‌های Go تأیید نشده است."
+  ],
+  [
+   "عدد‌های بار روی داده کم و یک ماشین",
+   "با حجم واقعی (صدها هزار لاگ) باید دوباره سنجیده شود."
+  ],
+  [
+   "بدهی‌های فنی",
+   "rate limit و قفل sync درون‌حافظه (تک‌نمونه)؛ چرخش MASTER_KEY؛ صفحه API Clients و منوی موبایل در پنل."
+  ]
+ ],
+ "client_needs": [
+  "مستندات رسمی GoIP، تأمین‌کننده eSIM (و کلید Sandbox) و credential گوگل (سرویس‌اکانت، دامنه، Super Admin).",
+  "یک سرور تمیز و دامنه برای اولین استقرار و تأیید راهنما.",
+  "تصمیم: Adapterهای واقعی بعد از رسیدن مستندات به‌صورت مرحله جدید اضافه شوند؟"
+ ],
+ "next_plan": [
+  "پیاده‌سازی Adapterهای واقعی با Contract Test روی Sandbox",
+  "اولین استقرار و تأیید docs/deployment.md",
+  "اجرای govulncheck و تست بار با داده واقعی",
+  "صفحه API Clients، منوی موبایل، چرخش MASTER_KEY"
+ ]
+}

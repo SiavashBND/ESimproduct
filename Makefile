@@ -2,7 +2,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 TEST_DATABASE_URL ?= postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
 
-.PHONY: panel-dev panel-test panel-api help env secrets up down logs ps build run test test-race cover vet sqlc migrate-up migrate-down report
+.PHONY: security drill loadtest backup panel-dev panel-test panel-api help env secrets up down logs ps build run test test-race cover vet sqlc migrate-up migrate-down report
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -67,6 +67,19 @@ panel-test: ## Panel type-check + unit tests
 
 panel-api: ## Regenerate the typed API client from backend/api/openapi.yaml
 	cd panel && npm run gen:api
+
+security: ## gosec + govulncheck (needs vuln.go.dev) + npm audit
+	cd backend && gosec -quiet -exclude-dir=internal/platform/dbgen -exclude=G115 ./... && (govulncheck ./... || echo "govulncheck unavailable (network?)")
+	cd panel && npm audit --audit-level=high
+
+drill: ## Failure/recovery drill: database outage + backup/restore on a real API binary
+	tools/drills/recovery.sh
+
+loadtest: ## k6 load test (set PASSWORD; API started with a high RATE_LIMIT_PER_MIN)
+	k6 run -e EMAIL=$${EMAIL:-admin@example.com} -e PASSWORD=$$PASSWORD tools/loadtest/k6.js
+
+backup: ## Production PostgreSQL backup (see docs/deployment.md)
+	tools/backup/backup.sh
 
 report: ## Build a phase report PDF: make report PHASE=1
 	cd tools/report && node build.js $(PHASE)

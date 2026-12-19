@@ -1,0 +1,88 @@
+# Production stack: Caddy (automatic TLS) -> panel + API -> PostgreSQL.
+# Only Caddy publishes ports (80/443). Copy deploy/env.prod.example to .env.prod and fill it in:
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-esim}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}
+      POSTGRES_DB: ${POSTGRES_DB:-esim}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backups:/backups
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-esim} -d ${POSTGRES_DB:-esim}"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      HTTP_ADDR: ":8080"
+      DATABASE_URL: postgres://${POSTGRES_USER:-esim}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-esim}?sslmode=disable
+      MASTER_KEY: ${MASTER_KEY:?set MASTER_KEY}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?set ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD (first start only)}
+      ADMIN_NAME: ${ADMIN_NAME:-Administrator}
+      COOKIE_SECURE: "true"
+      TRUST_PROXY: "true"            # the API is reachable only through Caddy
+      CORS_ORIGINS: https://${DOMAIN:?set DOMAIN}
+      ENABLE_MOCK_ADAPTER: "false"
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-google_workspace}
+      WORKSPACE_DOMAIN: ${WORKSPACE_DOMAIN:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-300}
+      LOGIN_RATE_LIMIT_PER_MIN: ${LOGIN_RATE_LIMIT_PER_MIN:-10}
+    networks: [internal, public]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  panel:
+    build:
+      context: ./panel
+      args:
+        API_URL: http://api:8080
+    restart: unless-stopped
+    depends_on: [api]
+    networks: [internal]
+    read_only: true
+    tmpfs: [/tmp, /app/.next/cache]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [api, panel]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [internal, public]
+
+networks:
+  internal:
+    internal: true   # postgres and panel have no route to the internet
+  public: {}
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

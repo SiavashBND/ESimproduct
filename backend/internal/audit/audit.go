@@ -228,7 +228,7 @@ func (h *Handler) listRequests(w http.ResponseWriter, r *http.Request) error {
 		if err != nil || n < 100 || n > 599 {
 			return httpx.Validation(map[string]string{"status_min": "must be an HTTP status between 100 and 599"})
 		}
-		minStatus = pgtype.Int4{Int32: int32(n), Valid: true}
+		minStatus = pgtype.Int4{Int32: int32(n), Valid: true} // #nosec G109 G115 -- n is range-checked to 100..599 above
 	}
 	rows, err := h.q.ListRequestLogs(r.Context(), dbgen.ListRequestLogsParams{
 		Limit: int32(pg.Limit), Offset: int32(pg.Offset), StatusMin: minStatus, Path: text(qp.Get("path")),

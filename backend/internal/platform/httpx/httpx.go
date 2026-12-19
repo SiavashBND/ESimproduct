@@ -8,10 +8,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ---- request metadata -------------------------------------------------
@@ -93,13 +96,38 @@ type errorBody struct {
 func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	var he *Error
 	if !errors.As(err, &he) {
-		slog.Default().ErrorContext(r.Context(), "unhandled error", "error", err, "request_id", MetaFrom(r.Context()).RequestID)
-		he = NewError(http.StatusInternalServerError, "INTERNAL_ERROR", "An internal error occurred")
+		if DatabaseUnavailable(err) {
+			slog.Default().ErrorContext(r.Context(), "database unavailable", "error", err, "request_id", MetaFrom(r.Context()).RequestID)
+			w.Header().Set("Retry-After", "5")
+			he = NewError(http.StatusServiceUnavailable, "DATABASE_UNAVAILABLE", "The service is temporarily unavailable; try again shortly")
+		} else {
+			slog.Default().ErrorContext(r.Context(), "unhandled error", "error", err, "request_id", MetaFrom(r.Context()).RequestID)
+			he = NewError(http.StatusInternalServerError, "INTERNAL_ERROR", "An internal error occurred")
+		}
 	}
 	var b errorBody
 	b.Error.Code, b.Error.Message, b.Error.Details = he.Code, he.Message, he.Details
 	b.Error.RequestID = MetaFrom(r.Context()).RequestID
 	WriteJSON(w, he.Status, b)
+}
+
+// DatabaseUnavailable reports whether err means PostgreSQL could not be reached (connection
+// refused or lost, server shutting down, pool wait timed out) as opposed to a bug or bad query.
+func DatabaseUnavailable(err error) bool {
+	var ce *pgconn.ConnectError
+	var pe *pgconn.PgError
+	var ne net.Error
+	switch {
+	case errors.As(err, &ce), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return true
+	case errors.As(err, &pe):
+		return strings.HasPrefix(pe.Code, "08") || pe.Code == "57P01" || pe.Code == "57P02" || pe.Code == "57P03" || pe.Code == "53300"
+	case errors.As(err, &ne):
+		return true
+	case errors.Is(err, context.DeadlineExceeded):
+		return true
+	}
+	return false
 }
 
 // ---- JSON --------------------------------------------------------------
@@ -147,6 +175,8 @@ type Page[T any] struct {
 	Offset int   `json:"offset"`
 }
 
+const maxOffset = 1_000_000_000
+
 // Paging holds validated limit/offset query parameters.
 type Paging struct{ Limit, Offset int }
 
@@ -163,8 +193,9 @@ func ParsePaging(r *http.Request) (Paging, error) {
 	}
 	if v := q.Get("offset"); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 {
-			return p, Validation(map[string]string{"offset": "must be a non-negative integer"})
+		// the cap keeps the value inside int32, which the generated queries use
+		if err != nil || n < 0 || n > maxOffset {
+			return p, Validation(map[string]string{"offset": "must be an integer between 0 and 1000000000"})
 		}
 		p.Offset = n
 	}

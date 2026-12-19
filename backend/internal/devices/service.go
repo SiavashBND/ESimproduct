@@ -142,7 +142,7 @@ type creds struct {
 func aad(id uuid.UUID) []byte { return []byte("device:" + id.String()) }
 
 func (s *Service) seal(id uuid.UUID, c creds) ([]byte, error) {
-	b, err := json.Marshal(c)
+	b, err := json.Marshal(c) // #nosec G117 -- the plaintext is AES-GCM encrypted right below, never stored or logged
 	if err != nil {
 		return nil, err
 	}

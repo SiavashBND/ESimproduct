@@ -1,0 +1,231 @@
+{
+ "date": "2026-12-19",
+ "title": "پروژه مدیریت GoIP، SIM/eSIM و Google Workspace",
+ "summary": "این پروژه یک Backend مرکزی (Go + PostgreSQL) با API مستند OpenAPI، پنل مدیریت فارسی RTL (Next.js) و ماژول‌های GoIP، SIM/eSIM و ایمیل Google Workspace است و در ۶ مرحله ساخته شد. هسته (احراز هویت، RBAC، کلید API، audit، لاگ، عملیات idempotent)، پنل و زیرساخت استقرار کامل و تست‌شده‌اند. ارتباط واقعی با سخت‌افزار و سرویس‌های بیرونی طبق قانون «بدون فرض» فقط با Interface + Mock آماده است و منتظر مستندات و credential کارفرماست؛ این مهم‌ترین کار باقی‌مانده است.",
+ "phases": [
+  {
+   "name": "هسته اصلی",
+   "status": "done"
+  },
+  {
+   "name": "اتصال GoIP (Adapter واقعی منتظر مستندات)",
+   "status": "partial"
+  },
+  {
+   "name": "مدیریت SIM / eSIM (Adapter واقعی منتظر مستندات)",
+   "status": "partial"
+  },
+  {
+   "name": "اتصال ایمیل Google Workspace (Adapter واقعی منتظر credential)",
+   "status": "partial"
+  },
+  {
+   "name": "توسعه پنل مدیریت",
+   "status": "done"
+  },
+  {
+   "name": "تست و آماده‌سازی استقرار (استقرار واقعی روی سرور تأیید نشده)",
+   "status": "partial"
+  }
+ ],
+ "tasks": [
+  {
+   "task": "۱. Backend مرکزی و مستقل",
+   "status": "done",
+   "note": "Modular monolith Go؛ ۶ migration؛ اجرای خودکار migration"
+  },
+  {
+   "task": "۲. API اختصاصی و مستند (OpenAPI/Swagger)",
+   "status": "done",
+   "note": "۴۰ مسیر؛ Swagger UI محلی؛ کلاینت تایپ‌شده پنل از همین سند تولید می‌شود"
+  },
+  {
+   "task": "۳. ثبت و مدیریت تجهیزات GoIP",
+   "status": "partial",
+   "note": "ثبت، رمزنگاری credential، وضعیت، پورت، رویداد، Poller کامل؛ Adapter واقعی منتظر مستندات"
+  },
+  {
+   "task": "۴. مدیریت سیم‌کارت و eSIM",
+   "status": "partial",
+   "note": "اپراتور، خط، اختصاص به کاربر و پورت، انقضا و هشدار کامل؛ ارتباط با تأمین‌کننده eSIM فقط Mock"
+  },
+  {
+   "task": "۵. Google Workspace و حساب‌های سازمانی",
+   "status": "partial",
+   "note": "ساخت/ویرایش/تعلیق/Sync/Retry کامل با Mock؛ Adapter واقعی Directory API منتظر credential"
+  },
+  {
+   "task": "۶. پنل مدیریتی",
+   "status": "done",
+   "note": "همه صفحات بخش ۶ سند؛ صفحه API Clients ساخته نشد"
+  },
+  {
+   "task": "۷. ثبت گزارش، مدیریت خطا و نظارت",
+   "status": "done",
+   "note": "audit، لاگ درخواست، عملیات، پاسخ خطای یکسان، /health و /ready"
+  },
+  {
+   "task": "۸. ساختار توسعه‌پذیر",
+   "status": "done",
+   "note": "هر سرویس بیرونی پشت یک Interface؛ افزودن تجهیز/سرویس‌دهنده جدید = یک Adapter + ثبت در main"
+  },
+  {
+   "task": "۹. ۶ گزارش PDF مرحله‌ای + گزارش نهایی",
+   "status": "done",
+   "note": "docs/reports/"
+  }
+ ],
+ "modules": [
+  [
+   "backend/internal/{auth,users,roles,apiclients,organizations}",
+   "هویت، RBAC (admin/operator/viewer)، کلید API، سازمان‌ها"
+  ],
+  [
+   "backend/internal/devices",
+   "GoIP: ثبت، وضعیت، پورت، رویداد، Poller"
+  ],
+  [
+   "backend/internal/{operators,lines}",
+   "اپراتور، خط SIM/eSIM، پروفایل eSIM، انقضا"
+  ],
+  [
+   "backend/internal/email",
+   "حساب‌های Google Workspace"
+  ],
+  [
+   "backend/internal/{audit,operations,platform}",
+   "audit، عملیات idempotent، رمزنگاری، لاگ، middleware"
+  ],
+  [
+   "panel/",
+   "پنل Next.js فارسی RTL"
+  ],
+  [
+   "tools/ · deploy/ · docs/",
+   "گزارش، drill، بار، backup، استقرار، مستندات"
+  ]
+ ],
+ "endpoints": [
+  [
+   "—",
+   "۴۰ مسیر",
+   "auth، users، roles، api-clients، organizations، devices، operators، lines، esim، email، operations، logs، health؛ فهرست کامل در Swagger: /api/v1/docs"
+  ]
+ ],
+ "db": [
+  [
+   "00001..00006",
+   "users/RBAC، sessions/api_clients/organizations، audit/logs/operations، devices، lines/esim، email_accounts",
+   "هر migration با Down و تست رفت‌وبرگشت"
+  ]
+ ],
+ "tests": {
+  "total": 107,
+  "passed": 107,
+  "failed": 0,
+  "skipped": 0,
+  "coverage_total": 86.6,
+  "coverage": [
+   [
+    "internal/app",
+    93.5
+   ],
+   [
+    "internal/platform/httpx",
+    97.0
+   ],
+   [
+    "internal/email",
+    85.5
+   ],
+   [
+    "internal/lines",
+    87.2
+   ],
+   [
+    "internal/devices",
+    85.7
+   ],
+   [
+    "internal/auth",
+    88.0
+   ],
+   [
+    "internal/platform/db",
+    76.5
+   ]
+  ],
+  "note": "مجموع: ۹۴ تست بک‌اند (race، PostgreSQL واقعی) + ۱۳ تست واحد پنل؛ به‌علاوه ۱۵ بررسی E2E، drill بازیابی و load test k6 که در گزارش مرحله ۶ آمده است."
+ },
+ "run": [
+  {
+   "title": "توسعه محلی",
+   "cmd": "make env && make up      # API + پنل + PostgreSQL\nmake test-race\nmake panel-test"
+  },
+  {
+   "title": "استقرار production",
+   "cmd": "# docs/deployment.md\ndocker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build"
+  }
+ ],
+ "decisions": [
+  [
+   "Modular monolith + Adapter برای سرویس‌های بیرونی",
+   "سادگی استقرار و امکان جایگزینی هر Adapter بدون لمس منطق."
+  ],
+  [
+   "قانون «بدون فرض»",
+   "بدون مستندات رسمی، Adapter واقعی نوشته نشد تا رفتار حدسی به دستگاه/حساب واقعی آسیب نزند."
+  ],
+  [
+   "همه عملیات خارجی = operation idempotent",
+   "Idempotency-Key، ثبت نتیجه، audit."
+  ],
+  [
+   "credential دستگاه با AES-256-GCM و AAD",
+   "کپی ciphertext به ردیف دیگر قابل رمزگشایی نیست."
+  ],
+  [
+   "پنل با پروکسی /api/v1 و توکن در حافظه",
+   "کوکی refresh فقط first-party؛ بدون CORS."
+  ],
+  [
+   "رمز اولیه ایمیل فقط یک بار",
+   "ذخیره یا لاگ نمی‌شود."
+  ]
+ ],
+ "risks": [
+  [
+   "۳ Adapter واقعی وجود ندارد (GoIP، eSIM، Google)",
+   "بزرگ‌ترین باقی‌مانده؛ حدود هر کدام یک مرحله کوچک پس از دریافت مستندات."
+  ],
+  [
+   "استقرار واقعی و Docker تأیید نشده",
+   "طبق docs/deployment.md روی سرور تمیز انجام شود."
+  ],
+  [
+   "govulncheck اجرا نشد",
+   "CI آن را اجرا می‌کند."
+  ],
+  [
+   "rate limit و قفل‌ها تک‌نمونه‌اند",
+   "برای چند نمونه API به Redis/قفل توزیع‌شده نیاز است."
+  ],
+  [
+   "چرخش MASTER_KEY، صفحه API Clients، منوی موبایل",
+   "بدهی‌های فنی شناخته‌شده."
+  ]
+ ],
+ "client_needs": [
+  "مستندات رسمی و دستگاه/Sandbox آزمایشی GoIP.",
+  "نام تأمین‌کننده eSIM، مستندات API و کلید Sandbox.",
+  "دامنه Workspace، سرویس‌اکانت (خارج از repo) و ایمیل Super Admin (docs/google-setup.md).",
+  "سرور و دامنه برای اولین استقرار.",
+  "تصمیم درباره صفحه API Clients و اولویت‌بندی مرحله بعد."
+ ],
+ "next_plan": [
+  "مرحله ۷ پیشنهادی: Adapterهای واقعی GoIP، eSIM، Google با Contract Test روی Sandbox",
+  "اولین استقرار production و تأیید راهنما",
+  "اجرای govulncheck و تست بار با داده واقعی",
+  "بدهی‌های فنی (Redis برای rate limit، چرخش کلید، صفحه API Clients، موبایل)"
+ ]
+}

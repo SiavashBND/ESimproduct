@@ -57,6 +57,7 @@ func clientInfo(r *http.Request) ClientInfo {
 }
 
 func (h *Handler) setCookie(w http.ResponseWriter, t *Tokens) {
+	// #nosec G124 -- Secure follows COOKIE_SECURE, which config validation forces on in production
 	http.SetCookie(w, &http.Cookie{
 		Name: refreshCookie, Value: t.RefreshToken, Path: "/api/v1/auth", Expires: t.RefreshExpiry,
 		MaxAge: int(time.Until(t.RefreshExpiry).Seconds()), HttpOnly: true, Secure: h.cookieSecure, SameSite: http.SameSiteStrictMode,
@@ -64,6 +65,7 @@ func (h *Handler) setCookie(w http.ResponseWriter, t *Tokens) {
 }
 
 func (h *Handler) clearCookie(w http.ResponseWriter) {
+	// #nosec G124 -- Secure follows COOKIE_SECURE, which config validation forces on in production
 	http.SetCookie(w, &http.Cookie{Name: refreshCookie, Value: "", Path: "/api/v1/auth", MaxAge: -1,
 		HttpOnly: true, Secure: h.cookieSecure, SameSite: http.SameSiteStrictMode})
 }

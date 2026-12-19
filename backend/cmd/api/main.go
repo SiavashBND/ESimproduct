@@ -49,6 +49,7 @@ func healthcheck() int {
 		addr = "127.0.0.1" + addr
 	}
 	c := http.Client{Timeout: 3 * time.Second}
+	// #nosec G704 -- addr comes from this process's own HTTP_ADDR setting, never from a request
 	resp, err := c.Get("http://" + addr + "/health")
 	if err != nil || resp.StatusCode != http.StatusOK {
 		return 1

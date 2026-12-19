@@ -53,6 +53,6 @@ func Routes(r chi.Router) {
 			w.Header().Set("Content-Type", "application/javascript")
 		}
 		w.Header().Set("Cache-Control", "public, max-age=86400")
-		_, _ = w.Write(b)
+		_, _ = w.Write(b) // #nosec G705 -- b is the embedded, build-time OpenAPI document, not request data
 	})
 }
